@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Carbon\Carbon;
 
 class ReporteController extends Controller
@@ -36,23 +37,42 @@ class ReporteController extends Controller
 
         try {
             switch ($tipo_reporte) {
-                case 'ventas':
-                    $this->cargarVentas($fecha_desde, $fecha_hasta, $response);
-                    break;
-                case 'productos':
-                    $this->cargarProductos($fecha_desde, $fecha_hasta, $response);
-                    break;
-                case 'meseros':
-                    $this->cargarMeseros($fecha_desde, $fecha_hasta, $response);
-                    break;
-                case 'mesas':
-                    $this->cargarMesas($fecha_desde, $fecha_hasta, $response);
-                    break;
+                case 'ventas': $this->cargarVentas($fecha_desde, $fecha_hasta, $response); break;
+                case 'productos': $this->cargarProductos($fecha_desde, $fecha_hasta, $response); break;
+                case 'meseros': $this->cargarMeseros($fecha_desde, $fecha_hasta, $response); break;
+                case 'mesas': $this->cargarMesas($fecha_desde, $fecha_hasta, $response); break;
+                
+                // Nuevos reportes: Control de inventarios y costos
+                case 'mermas': $this->cargarMermas($fecha_desde, $fecha_hasta, $response); break;
+                case 'cogs': $this->cargarCOGS($fecha_desde, $fecha_hasta, $response); break;
+                case 'stock_critico': $this->cargarStockCritico($response); break;
+                
+                // Nuevos reportes: Auditoría y seguridad
+                case 'cancelaciones': $this->cargarCancelaciones($fecha_desde, $fecha_hasta, $response); break;
+                case 'arqueo_caja': $this->cargarArqueosCaja($fecha_desde, $fecha_hasta, $response); break;
+                
+                // Nuevos reportes: Inteligencia de Negocio
+                case 'matriz_bc': $this->cargarMatrizBC($fecha_desde, $fecha_hasta, $response); break;
+                case 'ticket_promedio': $this->cargarTicketPromedio($fecha_desde, $fecha_hasta, $response); break;
+                case 'mapa_calor': $this->cargarMapaCalor($fecha_desde, $fecha_hasta, $response); break;
+                
+                // Nuevos reportes: Eficiencia Operativa
+                case 'consumo_interno': $this->cargarConsumoInterno($fecha_desde, $fecha_hasta, $response); break;
+
                 case 'todos':
                     $this->cargarVentas($fecha_desde, $fecha_hasta, $response);
                     $this->cargarProductos($fecha_desde, $fecha_hasta, $response);
                     $this->cargarMeseros($fecha_desde, $fecha_hasta, $response);
                     $this->cargarMesas($fecha_desde, $fecha_hasta, $response);
+                    $this->cargarMermas($fecha_desde, $fecha_hasta, $response);
+                    $this->cargarCOGS($fecha_desde, $fecha_hasta, $response);
+                    $this->cargarStockCritico($response);
+                    $this->cargarCancelaciones($fecha_desde, $fecha_hasta, $response);
+                    $this->cargarArqueosCaja($fecha_desde, $fecha_hasta, $response);
+                    $this->cargarMatrizBC($fecha_desde, $fecha_hasta, $response);
+                    $this->cargarTicketPromedio($fecha_desde, $fecha_hasta, $response);
+                    $this->cargarMapaCalor($fecha_desde, $fecha_hasta, $response);
+                    $this->cargarConsumoInterno($fecha_desde, $fecha_hasta, $response);
                     break;
                 default:
                     return response()->json(['success' => false, 'message' => 'Tipo de reporte no válido']);
@@ -61,7 +81,7 @@ class ReporteController extends Controller
             return response()->json($response);
 
         } catch (\Exception $e) {
-            return response()->json(['success' => false, 'message' => $e->getMessage()]);
+            return response()->json(['success' => false, 'message' => $e->getMessage(), 'line' => $e->getLine()]);
         }
     }
 
@@ -83,6 +103,15 @@ class ReporteController extends Controller
                 $this->cargarProductos($fecha_desde, $fecha_hasta, $data);
                 $this->cargarMeseros($fecha_desde, $fecha_hasta, $data);
                 $this->cargarMesas($fecha_desde, $fecha_hasta, $data);
+                $this->cargarMermas($fecha_desde, $fecha_hasta, $data);
+                $this->cargarCOGS($fecha_desde, $fecha_hasta, $data);
+                $this->cargarStockCritico($data);
+                $this->cargarCancelaciones($fecha_desde, $fecha_hasta, $data);
+                $this->cargarArqueosCaja($fecha_desde, $fecha_hasta, $data);
+                $this->cargarMatrizBC($fecha_desde, $fecha_hasta, $data);
+                $this->cargarTicketPromedio($fecha_desde, $fecha_hasta, $data);
+                $this->cargarMapaCalor($fecha_desde, $fecha_hasta, $data);
+                $this->cargarConsumoInterno($fecha_desde, $fecha_hasta, $data);
                 break;
         }
 
@@ -252,7 +281,353 @@ class ReporteController extends Controller
                 'total' => (float)$row->total,
             ];
         }
-
         $response['mesas_utilizacion'] = $mesas_data;
+    }
+
+    private function cargarMermas($desde, $hasta, &$response)
+    {
+        $res = DB::table('mermas as m')
+            ->leftJoin('productos as p', 'm.producto_id', '=', 'p.id')
+            ->leftJoin('inventario as i', 'm.inventario_id', '=', 'i.id')
+            ->select(
+                'm.id',
+                'm.cantidad',
+                'm.motivo',
+                'm.costo_perdido',
+                'm.fecha_registro',
+                DB::raw("COALESCE(p.nombre, i.nombre, 'Desconocido') as item_nombre")
+            )
+            ->whereDate('m.fecha_registro', '>=', $desde)
+            ->whereDate('m.fecha_registro', '<=', $hasta)
+            ->get();
+
+        $mermas_data = [];
+        $total_perdido = 0;
+        foreach ($res as $row) {
+            $mermas_data[] = [
+                'id' => $row->id,
+                'item_nombre' => $row->item_nombre,
+                'cantidad' => (float)$row->cantidad,
+                'motivo' => $row->motivo,
+                'costo_perdido' => (float)$row->costo_perdido,
+                'fecha' => $row->fecha_registro
+            ];
+            $total_perdido += (float)$row->costo_perdido;
+        }
+
+        $response['mermas_data'] = $mermas_data;
+        $response['total_perdido_mermas'] = $total_perdido;
+    }
+
+    private function cargarCOGS($desde, $hasta, &$response)
+    {
+        // Inventario Final: Suma del valor actual del inventario
+        $inventario_final = DB::table('inventario')
+            ->selectRaw('SUM(cantidad * precio_unitario) as total')
+            ->value('total') ?? 0;
+
+        // Compras: Entradas de inventario en el período
+        $compras = DB::table('movimientos_inventario as mi')
+            ->join('inventario as i', 'mi.inventario_id', '=', 'i.id')
+            ->where('mi.tipo_movimiento', 'entrada')
+            ->whereDate('mi.fecha', '>=', $desde)
+            ->whereDate('mi.fecha', '<=', $hasta)
+            ->selectRaw('SUM(mi.cantidad * i.precio_unitario) as total')
+            ->value('total') ?? 0;
+
+        // Costo de Ventas (COGS) real basado en salidas (ventas y uso) en el período
+        $salidas = DB::table('movimientos_inventario as mi')
+            ->join('inventario as i', 'mi.inventario_id', '=', 'i.id')
+            ->where('mi.tipo_movimiento', 'salida') // salidas regulares (ventas)
+            ->whereDate('mi.fecha', '>=', $desde)
+            ->whereDate('mi.fecha', '<=', $hasta)
+            ->selectRaw('SUM(mi.cantidad * i.precio_unitario) as total')
+            ->value('total') ?? 0;
+            
+        // Inventario Inicial = Fin - Compras + Costos Salidas + Ajustes (lo simplificamos a Fin - Compras + COGS)
+        $inventario_inicial = $inventario_final - $compras + $salidas;
+
+        $response['cogs'] = [
+            'inventario_inicial' => (float)$inventario_inicial,
+            'compras' => (float)$compras,
+            'inventario_final' => (float)$inventario_final,
+            'costo_ventas' => (float)$salidas
+        ];
+    }
+
+    private function cargarStockCritico(&$response)
+    {
+        $res = DB::table('inventario')
+            ->select('id', 'nombre', 'cantidad', 'stock_minimo', 'unidad_medida')
+            ->whereRaw('cantidad <= stock_minimo')
+            ->get();
+
+        $stock_critico = [];
+        foreach ($res as $row) {
+            $stock_critico[] = [
+                'id' => $row->id,
+                'nombre' => $row->nombre,
+                'cantidad' => (float)$row->cantidad,
+                'stock_minimo' => (float)$row->stock_minimo,
+                'unidad_medida' => $row->unidad_medida,
+                'diferencia' => (float)$row->cantidad - (float)$row->stock_minimo
+            ];
+        }
+
+        $response['stock_critico'] = $stock_critico;
+    }
+
+    private function cargarCancelaciones($desde, $hasta, &$response)
+    {
+        // Cancelaciones (si recordamos la tabla cancelaciones_items de la db)
+        if (Schema::hasTable('cancelaciones_items')) {
+            $res = DB::table('cancelaciones_items as ci')
+                ->join('productos as p', 'ci.producto_id', '=', 'p.id')
+                ->join('usuarios as u', 'ci.mesero_id', '=', 'u.id') // o autorizador
+                ->select('ci.*', 'p.nombre as producto', 'u.usuario as autorizador', 'p.precio')
+                ->whereDate('ci.fecha', '>=', $desde)
+                ->whereDate('ci.fecha', '<=', $hasta)
+                ->get();
+
+            $cancelaciones = [];
+            foreach ($res as $row) {
+                $cancelaciones[] = [
+                    'id' => $row->id,
+                    'producto' => $row->producto,
+                    'cantidad' => $row->cantidad,
+                    'motivo' => $row->motivo,
+                    'autorizador' => $row->autorizador,
+                    'fecha' => $row->fecha,
+                    'costo' => $row->cantidad * $row->precio
+                ];
+            }
+            $response['cancelaciones'] = $cancelaciones;
+        } else {
+            $response['cancelaciones'] = [];
+        }
+
+        // Cortesías
+        $cortesias = DB::table('orden_items as oi')
+            ->join('ordenes as o', 'oi.orden_id', '=', 'o.id')
+            ->join('productos as p', 'oi.producto_id', '=', 'p.id')
+            ->join('usuarios as u', 'o.mesero_id', '=', 'u.id')
+            ->select('oi.id', 'p.nombre as producto', 'oi.cantidad', 'oi.notas', 'u.usuario as mesero', 'o.fecha')
+            ->whereDate('o.fecha', '>=', $desde)
+            ->whereDate('o.fecha', '<=', $hasta)
+            ->where(function($q) {
+                $q->where('oi.precio_unitario', 0)
+                  ->orWhere('oi.notas', 'LIKE', '%cortesia%')
+                  ->orWhere('oi.notas', 'LIKE', '%cortesía%');
+            })
+            ->get();
+        
+        // Agrupar cortesías por mesero para el gráfico
+        $cortesias_agrupadas = DB::table('orden_items as oi')
+            ->join('ordenes as o', 'oi.orden_id', '=', 'o.id')
+            ->join('usuarios as u', 'o.mesero_id', '=', 'u.id')
+            ->selectRaw('u.usuario as mesero, COUNT(oi.id) as cantidad, SUM(oi.cantidad * COALESCE(oi.precio_unitario, 0)) as total')
+            ->whereDate('o.fecha', '>=', $desde)
+            ->whereDate('o.fecha', '<=', $hasta)
+            ->where(function($q) {
+                $q->where('oi.precio_unitario', 0)
+                  ->orWhere('oi.notas', 'LIKE', '%cortesia%')
+                  ->orWhere('oi.notas', 'LIKE', '%cortesía%');
+            })
+            ->groupBy('u.id', 'u.usuario')
+            ->orderBy('cantidad', 'desc')
+            ->get();
+        
+        $response['cortesias'] = $cortesias_agrupadas->map(function($r) {
+            return [
+                'mesero' => $r->mesero,
+                'cantidad' => (int)$r->cantidad,
+                'total' => (float)$r->total,
+            ];
+        })->values()->toArray();
+    }
+
+    private function cargarArqueosCaja($desde, $hasta, &$response)
+    {
+        $res = DB::table('cortes_caja as cc')
+            ->join('usuarios as u', 'cc.usuario_id', '=', 'u.id')
+            ->select('cc.*', 'u.usuario as cajero')
+            ->whereDate('cc.fecha', '>=', $desde)
+            ->whereDate('cc.fecha', '<=', $hasta)
+            ->orderBy('cc.fecha', 'desc')
+            ->get();
+
+        $arqueos = [];
+        foreach ($res as $row) {
+            $arqueos[] = [
+                'id' => $row->id,
+                'cajero' => $row->cajero,
+                'fecha' => $row->fecha,
+                'venta_esperada' => (float)$row->monto_total,
+                'venta_real' => isset($row->monto_real) ? (float)$row->monto_real : (float)$row->monto_total,
+                'diferencia' => isset($row->monto_real) ? ((float)$row->monto_real - (float)$row->monto_total) : 0,
+                'tipo' => $row->tipo
+            ];
+        }
+
+        $response['arqueos_caja'] = $arqueos;
+    }
+
+    private function cargarMatrizBC($desde, $hasta, &$response)
+    {
+        // Query para obtener ventas y costos de cada producto
+        $res = DB::table('orden_items as oi')
+            ->join('ordenes as o', 'oi.orden_id', '=', 'o.id')
+            ->join('productos as p', 'oi.producto_id', '=', 'p.id')
+            ->selectRaw('p.id, p.nombre, p.precio, SUM(oi.cantidad) as cantidad_vendida')
+            ->whereDate('o.fecha', '>=', $desde)
+            ->whereDate('o.fecha', '<=', $hasta)
+            ->whereIn('o.estado', ['entregada', 'completada'])
+            ->groupBy('p.id', 'p.nombre', 'p.precio')
+            ->get();
+
+        // Calcular el costo de la receta para cada producto
+        $productos = [];
+        $total_vendidos = 0;
+        $total_margen_global = 0;
+        $count_productos = count($res);
+
+        foreach ($res as $row) {
+            $costo_receta = DB::table('receta_items as ri')
+                ->join('inventario as i', 'ri.inventario_id', '=', 'i.id')
+                ->where('ri.producto_id', $row->id)
+                ->sum(DB::raw('ri.cantidad_necesaria * i.precio_unitario')) ?? 0;
+
+            // Si no hay receta, asumimos un margen del 60% standard
+            if ($costo_receta == 0) {
+                $costo_receta = $row->precio * 0.40;
+            }
+
+            $margen_unitario = $row->precio - $costo_receta;
+            $margen_total = $margen_unitario * $row->cantidad_vendida;
+
+            $productos[] = [
+                'id' => $row->id,
+                'nombre' => $row->nombre,
+                'cantidad' => $row->cantidad_vendida,
+                'margen_unitario' => $margen_unitario,
+                'rentabilidad_total' => $margen_total,
+                'costo' => $costo_receta,
+            ];
+
+            $total_vendidos += $row->cantidad_vendida;
+            $total_margen_global += $margen_total;
+        }
+
+        if ($count_productos > 0) {
+            $promedio_ventas = $total_vendidos / $count_productos;
+            $promedio_margen = $total_margen_global / $count_productos;
+        } else {
+            $promedio_ventas = 0;
+            $promedio_margen = 0;
+        }
+
+        $matriz = [];
+        foreach ($productos as &$p) {
+            if ($p['cantidad'] >= $promedio_ventas && $p['rentabilidad_total'] >= $promedio_margen) {
+                $p['categoria_bc'] = 'Estrella'; // Popular y Rentable
+            } elseif ($p['cantidad'] >= $promedio_ventas && $p['rentabilidad_total'] < $promedio_margen) {
+                $p['categoria_bc'] = 'Caballo'; // Popular / Bajo margen
+            } elseif ($p['cantidad'] < $promedio_ventas && $p['rentabilidad_total'] >= $promedio_margen) {
+                $p['categoria_bc'] = 'Puzzle'; // Poco popular / Rentable
+            } else {
+                $p['categoria_bc'] = 'Perro'; // Bajo ambos
+            }
+            $matriz[] = $p;
+        }
+
+        // Ordenar por categoria y luego por ventas
+        usort($matriz, function($a, $b) {
+            return strcmp($a['categoria_bc'], $b['categoria_bc']) ?: $b['cantidad'] <=> $a['cantidad'];
+        });
+
+        $response['matriz_bc'] = $matriz;
+        $response['bc_promedios'] = [
+            'ventas' => $promedio_ventas,
+            'margen' => $promedio_margen
+        ];
+    }
+
+    private function cargarTicketPromedio($desde, $hasta, &$response)
+    {
+        // Ticket Promedio = (Venta Total / Número de Ordenes)
+        $res = DB::table('ordenes')
+            ->whereDate('fecha', '>=', $desde)
+            ->whereDate('fecha', '<=', $hasta)
+            ->whereIn('estado', ['entregado', 'completada'])
+            ->selectRaw('SUM(total) as venta_total, COUNT(id) as total_ordenes')
+            ->first();
+
+        $venta_total = (float)$res->venta_total;
+        $total_ordenes = (int)$res->total_ordenes;
+        $ticket_promedio = $total_ordenes > 0 ? $venta_total / $total_ordenes : 0;
+
+        $response['ticket_promedio_data'] = [
+            'venta_total' => $venta_total,
+            'total_ordenes' => $total_ordenes,
+            'ticket_promedio' => $ticket_promedio
+        ];
+    }
+
+    private function cargarMapaCalor($desde, $hasta, &$response)
+    {
+        $res = DB::table('ordenes')
+            ->whereDate('fecha', '>=', $desde)
+            ->whereDate('fecha', '<=', $hasta)
+            ->selectRaw('HOUR(fecha) as hora, COUNT(*) as cantidad_ordenes, SUM(total) as total_ventas')
+            ->groupBy('hora')
+            ->orderBy('hora', 'asc')
+            ->get();
+
+        $mapa = [];
+        foreach ($res as $row) {
+            $mapa[] = [
+                'hora' => sprintf('%02d:00', $row->hora),
+                'ordenes' => (int)$row->cantidad_ordenes,
+                'ventas' => (float)$row->total_ventas
+            ];
+        }
+
+        $response['mapa_calor'] = $mapa;
+    }
+
+    private function cargarConsumoInterno($desde, $hasta, &$response)
+    {
+        // Se asume Consumo Interno para órdenes cuya mesa diga 'personal' o 'staff' o tengan notas al respecto
+        // En nuestro caso usaremos la tabla `ordenes` donde la `mesa` concuerde con consumo interno.
+        $res = DB::table('ordenes as o')
+            ->join('usuarios as u', 'o.mesero_id', '=', 'u.id')
+            ->select('o.id', 'o.fecha', 'o.mesa', 'o.comentarios', 'o.total', 'u.usuario')
+            ->whereDate('o.fecha', '>=', $desde)
+            ->whereDate('o.fecha', '<=', $hasta)
+            ->where(function($q) {
+                $q->where('o.mesa', 'LIKE', '%personal%')
+                  ->orWhere('o.mesa', 'LIKE', '%staff%')
+                  ->orWhere('o.comentarios', 'LIKE', '%consumo interno%');
+            })
+            ->get();
+
+        $consumo = [];
+        $total_consumo = 0;
+        foreach ($res as $row) {
+            $consumo[] = [
+                'orden_id' => $row->id,
+                'fecha' => $row->fecha,
+                'usuario' => $row->usuario,      // alias para el getter consumoPorUsuario
+                'asignado_a' => $row->usuario,
+                'notas' => $row->comentarios,
+                'total' => (float)$row->total
+            ];
+            $total_consumo += (float)$row->total;
+        }
+
+        $response['consumo_interno'] = [
+            'detalle' => $consumo,
+            'total_consumo' => $total_consumo
+        ];
     }
 }
