@@ -1,0 +1,5 @@
+PHP Warning:  require(/home/luis/Escritorio/Proyecto punto de venta/ServiCore-Laravel/vendor/autoload.php): Failed to open stream: No such file or directory in /home/luis/Escritorio/Proyecto punto de venta/ServiCore-Laravel/artisan on line 7
+PHP Fatal error:  Uncaught Error: Failed opening required '/home/luis/Escritorio/Proyecto punto de venta/ServiCore-Laravel/vendor/autoload.php' (include_path='.:/usr/share/php') in /home/luis/Escritorio/Proyecto punto de venta/ServiCore-Laravel/artisan:7
+Stack trace:
+#0 {main}
+  thrown in /home/luis/Escritorio/Proyecto punto de venta/ServiCore-Laravel/artisan on line 7

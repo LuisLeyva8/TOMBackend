@@ -8,11 +8,13 @@ use Carbon\Carbon;
 
 class CajaController extends Controller
 {
-    private function isAdmin($user) {
+    private function isAdmin($user)
+    {
         return $user->categoria_id == 1; // Admin
     }
 
-    private function isCaja($user) {
+    private function isCaja($user)
+    {
         return $user->categoria_id == 4; // Cajero
     }
 
@@ -24,8 +26,8 @@ class CajaController extends Controller
             return response()->json(['error' => true, 'message' => 'Sin permiso'], 403);
         }
 
-        $monto_inicial = (float)$request->input('monto_inicial', 0.0);
-        $ultima_id = (int)DB::table('ordenes')->max('id');
+        $monto_inicial = (float) $request->input('monto_inicial', 0.0);
+        $ultima_id = (int) DB::table('ordenes')->max('id');
         $apertura = Carbon::now()->format('Y-m-d H:i:s');
 
         return response()->json([
@@ -47,38 +49,44 @@ class CajaController extends Controller
         $filtro_fecha = $request->input('fecha', Carbon::today()->toDateString());
         $filtro_mesa = $request->input('mesa', '');
         $filtro_mesero = $request->input('mesero_id', '');
-        $filtro_orden_id = (int)$request->input('orden_id', 0);
+        $filtro_orden_id = (int) $request->input('orden_id', 0);
 
-        $limit = (int)$request->input('limit', 10);
-        $page = (int)$request->input('page', 1);
+        $limit = (int) $request->input('limit', 10);
+        $page = (int) $request->input('page', 1);
 
         $queryNormal = DB::table('ordenes as o')
             ->join('usuarios as u', 'o.mesero_id', '=', 'u.id')
-            ->leftJoin('facturacion as f', 'f.orden_id', '=', 'o.id')
+            ->leftJoin('facturacion as f', function ($join) {
+                $join->on('f.orden_id', '=', 'o.id')
+                    ->where('f.estado', '=', 'activo');
+            })
             ->whereNotIn('o.estado', ['cancelado', 'cancelada'])
             ->select('o.id as orden_id', 'o.mesa', 'o.fecha', 'u.usuario as mesero_usuario', 'o.total', 'o.estado', DB::raw("COALESCE(f.metodo_pago, '') as metodo_pago"));
 
         if ($filtro_orden_id > 0) {
             $queryNormal->where('o.id', $filtro_orden_id);
         } else {
-            if ($filtro_fecha) $queryNormal->whereDate('o.fecha', $filtro_fecha);
-            if ($filtro_mesa) $queryNormal->where('o.mesa', $filtro_mesa);
-            if ($this->isAdmin($user) && $filtro_mesero) $queryNormal->where('o.mesero_id', $filtro_mesero);
+            if ($filtro_fecha)
+                $queryNormal->whereDate('o.fecha', $filtro_fecha);
+            if ($filtro_mesa)
+                $queryNormal->where('o.mesa', $filtro_mesa);
+            if ($this->isAdmin($user) && $filtro_mesero)
+                $queryNormal->where('o.mesero_id', $filtro_mesero);
         }
 
         $total_registros = $queryNormal->count();
         $ordenes = $queryNormal->orderBy('o.fecha', 'desc')->paginate($limit, ['*'], 'page', $page)->items();
-        
+
         // Formatear numéricos
-        $ordenesArr = array_map(function($row) {
-            $row->orden_id = (int)$row->orden_id;
-            $row->total = (float)$row->total;
-            return (array)$row;
+        $ordenesArr = array_map(function ($row) {
+            $row->orden_id = (int) $row->orden_id;
+            $row->total = (float) $row->total;
+            return (array) $row;
         }, $ordenes);
 
         // Canceladas
-        $limit_cancel = (int)$request->input('limit_cancel', 10);
-        $page_cancel = (int)$request->input('page_cancel', 1);
+        $limit_cancel = (int) $request->input('limit_cancel', 10);
+        $page_cancel = (int) $request->input('page_cancel', 1);
 
         $queryCanceladas = DB::table('ordenes as o')
             ->join('usuarios as u', 'o.mesero_id', '=', 'u.id')
@@ -99,31 +107,31 @@ class CajaController extends Controller
                 $comentarios_cancel = trim($matches[2]);
             }
             $ordenes_canceladas[] = [
-                'orden_id' => (int)$row->orden_id,
+                'orden_id' => (int) $row->orden_id,
                 'mesa' => $row->mesa,
                 'fecha' => $row->fecha,
                 'mesero_usuario' => $row->mesero_usuario,
                 'motivo_cancelacion' => $motivo,
                 'comentarios_cancelacion' => $comentarios_cancel,
-                'total' => (float)$row->total,
+                'total' => (float) $row->total,
             ];
         }
 
         // Cortes
-        $limit_cortes = (int)$request->input('limit_cortes', 10);
-        $page_cortes = (int)$request->input('page_cortes', 1);
+        $limit_cortes = (int) $request->input('limit_cortes', 10);
+        $page_cortes = (int) $request->input('page_cortes', 1);
         $queryCortes = DB::table('cortes_cajero')->where('fecha_corte', $filtro_fecha);
         $total_registros_cortes = $queryCortes->count();
         $cortesItems = $queryCortes->orderBy('hora_corte', 'desc')->paginate($limit_cortes, ['*'], 'page', $page_cortes)->items();
 
-        $cortes = array_map(function($c) {
+        $cortes = array_map(function ($c) {
             return [
-                'id' => (int)$c->id,
+                'id' => (int) $c->id,
                 'tipo' => strtoupper($c->tipo),
                 'hora_corte' => $c->hora_corte,
                 'usuario' => $c->usuario,
-                'monto_total' => (float)$c->monto_total,
-                'ordenes' => (int)$c->ordenes,
+                'monto_total' => (float) $c->monto_total,
+                'ordenes' => (int) $c->ordenes,
                 'detalles' => $c->detalles ? json_decode($c->detalles, true) : [],
             ];
         }, $cortesItems);
@@ -137,30 +145,36 @@ class CajaController extends Controller
                 ->select('u.id', 'u.usuario')
                 ->distinct()
                 ->orderBy('u.usuario')
-                ->get()->map(function($u) {
+                ->get()->map(function ($u) {
                     return ['id' => $u->id, 'usuario' => $u->usuario];
                 })->toArray();
         }
 
         // Totales globales para el resumen (sin paginación)
         $queryTotales = DB::table('ordenes as o')
-            ->leftJoin('facturacion as f', 'f.orden_id', '=', 'o.id')
+            ->leftJoin('facturacion as f', function ($join) {
+                $join->on('f.orden_id', '=', 'o.id')
+                    ->where('f.estado', '=', 'activo');
+            })
             ->whereNotIn('o.estado', ['cancelado', 'cancelada']);
 
         if ($filtro_orden_id > 0) {
             $queryTotales->where('o.id', $filtro_orden_id);
         } else {
-            if ($filtro_fecha) $queryTotales->whereDate('o.fecha', $filtro_fecha);
-            if ($filtro_mesa) $queryTotales->where('o.mesa', $filtro_mesa);
-            if ($this->isAdmin($user) && $filtro_mesero) $queryTotales->where('o.mesero_id', $filtro_mesero);
+            if ($filtro_fecha)
+                $queryTotales->whereDate('o.fecha', $filtro_fecha);
+            if ($filtro_mesa)
+                $queryTotales->where('o.mesa', $filtro_mesa);
+            if ($this->isAdmin($user) && $filtro_mesero)
+                $queryTotales->where('o.mesero_id', $filtro_mesero);
         }
 
         $totales = [
-            'ventas' => (float)$queryTotales->sum('o.total'),
-            'efectivo' => (float)(clone $queryTotales)->where(function($q) {
+            'ventas' => (float) $queryTotales->sum('o.total'),
+            'efectivo' => (float) (clone $queryTotales)->where(function ($q) {
                 $q->where('f.metodo_pago', '01')->orWhere('f.metodo_pago', 'efectivo');
             })->sum('o.total'),
-            'tarjeta' => (float)(clone $queryTotales)->where(function($q) {
+            'tarjeta' => (float) (clone $queryTotales)->where(function ($q) {
                 $q->where('f.metodo_pago', '04')->orWhere('f.metodo_pago', 'tarjeta');
             })->sum('o.total'),
         ];
@@ -191,7 +205,7 @@ class CajaController extends Controller
 
         $tipo_corte = $request->input('tipo', 'x');
         $fecha_corte = $request->input('fecha', Carbon::today()->toDateString());
-        $orden_inicio = (int)$request->input('orden_inicio', 0);
+        $orden_inicio = (int) $request->input('orden_inicio', 0);
 
         if (!in_array($tipo_corte, ['x', 'z', 'total'])) {
             return response()->json(['error' => true, 'message' => 'Tipo de corte inválido']);
@@ -218,8 +232,13 @@ class CajaController extends Controller
         $totales_pago = ['efectivo' => 0.0, 'tarjeta' => 0.0, 'otro' => 0.0];
 
         $satMap = [
-            '01' => 'Efectivo', '04' => 'Tarjeta', '03' => 'Transferencia',
-            '02' => 'Cheque', '05' => 'Monedero', '28' => 'Tarjeta Débito', '99' => 'Otro'
+            '01' => 'Efectivo',
+            '04' => 'Tarjeta',
+            '03' => 'Transferencia',
+            '02' => 'Cheque',
+            '05' => 'Monedero',
+            '28' => 'Tarjeta Débito',
+            '99' => 'Otro'
         ];
 
         foreach ($res as $row) {
@@ -227,7 +246,7 @@ class CajaController extends Controller
             $fecha = Carbon::parse($row->fecha)->format('d/m/Y H:i');
             $mesero = $row->mesero;
             $raw_metodos = $row->metodos_pago ?: '';
-            $total = (float)$row->total;
+            $total = (float) $row->total;
 
             $metodos_arr = array_filter(array_map('trim', explode(',', $raw_metodos)));
             $metodos_labels = [];
@@ -242,18 +261,21 @@ class CajaController extends Controller
                 $lineas[] = "Mesa $mesa | $fecha | $mesero | CANCELADA | Motivo: $motivo | $" . number_format($total, 2);
                 $total_canceladas += $total;
                 $contador_canceladas++;
-                
+
                 $total_ordenes_caja++;
                 $monto_total_caja += $total;
             } else {
                 $lineas[] = "Mesa $mesa | $fecha | $mesero | $metodo_pago_show | $" . number_format($total, 2);
                 $total_ordenes_caja++;
                 $monto_total_caja += $total;
-                
+
                 foreach ($metodos_arr as $m) {
-                    if ($m == '01' || strtolower($m) == 'efectivo') $totales_pago['efectivo'] += $total;
-                    elseif ($m == '04' || strtolower($m) == 'tarjeta') $totales_pago['tarjeta'] += $total;
-                    else $totales_pago['otro'] += $total;
+                    if ($m == '01' || strtolower($m) == 'efectivo')
+                        $totales_pago['efectivo'] += $total;
+                    elseif ($m == '04' || strtolower($m) == 'tarjeta')
+                        $totales_pago['tarjeta'] += $total;
+                    else
+                        $totales_pago['otro'] += $total;
                 }
             }
         }
@@ -302,13 +324,13 @@ class CajaController extends Controller
         if ($corte) {
             return response()->json([
                 'error' => false,
-                'id' => (int)$corte->id,
+                'id' => (int) $corte->id,
                 'tipo' => strtoupper($corte->tipo),
                 'fecha_corte' => $corte->fecha_corte,
                 'hora_corte' => $corte->hora_corte,
                 'usuario' => $corte->usuario,
-                'monto_total' => (float)$corte->monto_total,
-                'ordenes' => (int)$corte->ordenes,
+                'monto_total' => (float) $corte->monto_total,
+                'ordenes' => (int) $corte->ordenes,
                 'detalles' => $corte->detalles ? json_decode($corte->detalles, true) : [],
             ]);
         }
@@ -323,23 +345,23 @@ class CajaController extends Controller
         // Si buscamos por token (Público o Vista Detalle Directa)
         if ($token) {
             $factura = DB::table('facturacion as f')
-                        ->leftJoin('ordenes as o', 'f.orden_id', '=', 'o.id')
-                        ->leftJoin('usuarios as u', 'o.mesero_id', '=', 'u.id')
-                        ->select('f.*', 'o.mesa', 'o.estado as orden_estado', 'o.total as orden_total', 'o.fecha as orden_fecha', 'u.usuario as mesero_nombre')
-                        ->where('f.token', $token)
-                        ->first();
-            
+                ->leftJoin('ordenes as o', 'f.orden_id', '=', 'o.id')
+                ->leftJoin('usuarios as u', 'o.mesero_id', '=', 'u.id')
+                ->select('f.*', 'o.mesa', 'o.estado as orden_estado', 'o.total as orden_total', 'o.fecha as orden_fecha', 'u.usuario as mesero_nombre')
+                ->where('f.token', $token)
+                ->first();
+
             if ($factura) {
                 $items = DB::table('orden_items as oi')
-                            ->join('productos as p', 'oi.producto_id', '=', 'p.id')
-                            ->where('oi.orden_id', $factura->orden_id)
-                            ->select('oi.*', 'p.nombre as producto_nombre', 'p.precio as producto_precio')
-                            ->get();
-                
+                    ->join('productos as p', 'oi.producto_id', '=', 'p.id')
+                    ->where('oi.orden_id', $factura->orden_id)
+                    ->select('oi.*', 'p.nombre as producto_nombre', 'p.precio as producto_precio')
+                    ->get();
+
                 $factura->items = $items;
                 return response()->json([
-                    'success' => true, 
-                    'datos' => $factura, 
+                    'success' => true,
+                    'datos' => $factura,
                     'history' => []
                 ]);
             }
@@ -348,10 +370,10 @@ class CajaController extends Controller
         // Si buscamos por orden_id (Panel de Facturación)
         if ($orden_id) {
             $todas = DB::table('facturacion')
-                        ->where('orden_id', $orden_id)
-                        ->orderBy('fecha_creacion', 'desc')
-                        ->get();
-            
+                ->where('orden_id', $orden_id)
+                ->orderBy('fecha_creacion', 'desc')
+                ->get();
+
             $activa = $todas->where('estado', 'activo')->first();
 
             return response()->json([
@@ -420,9 +442,9 @@ class CajaController extends Controller
     {
         $factura_id = $request->input('factura_id');
         $status = $request->input('enabled') ? 1 : 0;
-        
+
         DB::table('facturacion')->where('id', $factura_id)->update(['qr_enabled' => $status]);
-        
+
         return response()->json(['success' => true, 'message' => 'QR actualizado']);
     }
 
@@ -431,9 +453,9 @@ class CajaController extends Controller
     {
         $password = $request->input('password');
         $usuario = $request->input('usuario');
-        
+
         $user = DB::table('usuarios')->where('usuario', $usuario)->where('categoria_id', 1)->first();
-        
+
         if ($user && password_verify($password, $user->password)) {
             return response()->json(['success' => true]);
         }

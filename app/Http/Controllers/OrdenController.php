@@ -8,16 +8,19 @@ use Carbon\Carbon;
 
 class OrdenController extends Controller
 {
-    private function isAdmin($user) {
+    private function isAdmin($user)
+    {
         return $user->categoria_id == 1; // 1 = Admin
     }
 
-    private function isCaja($user) {
+    private function isCaja($user)
+    {
         return $user->categoria_id == 4; // 4 = Cajero
     }
 
     // GET /api/ordenes (Historial de Órdenes)
-    public function index(Request $request) {
+    public function index(Request $request)
+    {
         $user = $request->user();
         $es_admin = $this->isAdmin($user);
         $es_mesero = ($user->categoria_id == 2);
@@ -34,7 +37,10 @@ class OrdenController extends Controller
             ->leftJoin('orden_items as oi', 'o.id', '=', 'oi.orden_id')
             ->leftJoin('productos as p', 'oi.producto_id', '=', 'p.id')
             ->select(
-                'o.id', 'o.mesa', 'o.estado', 'o.fecha',
+                'o.id',
+                'o.mesa',
+                'o.estado',
+                'o.fecha',
                 DB::raw("DATE_FORMAT(o.fecha, '%d/%m/%Y %H:%i') as fecha_formateada"),
                 'u.usuario as nombre_mesero',
                 DB::raw('COUNT(oi.id) as items_count'),
@@ -52,22 +58,26 @@ class OrdenController extends Controller
             $query->where('o.fecha', '>=', Carbon::now()->subDays(30));
         }
 
-        if ($fecha) $query->whereDate('o.fecha', $fecha);
-        if ($mesa) $query->where('o.mesa', $mesa);
-        if ($estado) $query->where('o.estado', $estado);
-        if ($es_admin && $mesero_id) $query->where('o.mesero_id', $mesero_id);
+        if ($fecha)
+            $query->whereDate('o.fecha', $fecha);
+        if ($mesa)
+            $query->where('o.mesa', $mesa);
+        if ($estado)
+            $query->where('o.estado', $estado);
+        if ($es_admin && $mesero_id)
+            $query->where('o.mesero_id', $mesero_id);
 
         // Clonar para el total antes de aplicar limit/offset
         $total_count = DB::table(DB::raw("({$query->toSql()}) as t"))
             ->mergeBindings($query)
             ->count();
-            
+
         $ordenes = $query->limit($limit)->offset($offset)->get();
 
         // Obtener listas de filtros
         $mesas_filtros = DB::table('ordenes')->distinct()->orderBy('mesa')->pluck('mesa');
         $fechas_filtros = DB::table('ordenes')->selectRaw('DATE(fecha) as fecha')->distinct()->orderBy('fecha', 'desc')->pluck('fecha');
-        
+
         $meseros_filtros = [];
         if ($es_admin) {
             $meseros_filtros = DB::table('usuarios')->where('categoria_id', 2)->select('id', 'usuario as nombre')->get();
@@ -107,11 +117,20 @@ class OrdenController extends Controller
     // GET /api/mesero/mesas
     public function getMesas(Request $request)
     {
-        $mesas = DB::table('mesas')->orderBy('numero', 'asc')->get()->map(function($m) {
-            $m->numero = (string)$m->numero;
-            $m->id = (int)$m->id;
-            $m->capacidad = (int)($m->capacidad ?? 4);
-            return (array)$m;
+        $user = $request->user();
+
+        $mesasQuery = DB::table('mesas')->orderBy('numero', 'asc');
+
+        // Si es mesero, solo mostrar sus mesas asignadas
+        if (!$this->isAdmin($user) && !$this->isCaja($user)) {
+            $mesasQuery->where('mesero_id', $user->id);
+        }
+
+        $mesas = $mesasQuery->get()->map(function ($m) {
+            $m->numero = (string) $m->numero;
+            $m->id = (int) $m->id;
+            $m->capacidad = (int) ($m->capacidad ?? 4);
+            return (array) $m;
         })->toArray();
 
         $ord_res = DB::table('ordenes as o')
@@ -124,15 +143,15 @@ class OrdenController extends Controller
 
         $ordenes_activas = [];
         foreach ($ord_res as $r) {
-            $mesa_num = (string)$r->mesa;
+            $mesa_num = (string) $r->mesa;
             if (!isset($ordenes_activas[$mesa_num])) {
                 $ordenes_activas[$mesa_num] = [
-                    'orden_id' => (int)$r->orden_id,
+                    'orden_id' => (int) $r->orden_id,
                     'estado' => $r->estado,
-                    'total' => (float)$r->total,
+                    'total' => (float) $r->total,
                     'fecha' => $r->fecha,
                     'comentarios' => $r->comentarios ?? '',
-                    'items_listos' => (int)($r->items_listos ?? 0),
+                    'items_listos' => (int) ($r->items_listos ?? 0),
                 ];
             }
         }
@@ -145,7 +164,7 @@ class OrdenController extends Controller
 
         foreach ($mesas as $key => $m) {
             $m['orden_activa'] = $ordenes_activas[$m['numero']] ?? null;
-            
+
             if ($m['estado'] === 'libre' && isset($res_hoy[$m['id']])) {
                 $check_time = Carbon::parse($res_hoy[$m['id']]);
                 if ($check_time->diffInHours(Carbon::now(), false) >= -2 && $check_time->diffInHours(Carbon::now(), false) <= 0) {
@@ -166,12 +185,12 @@ class OrdenController extends Controller
             ->where('habilitado', 1)
             ->orderBy('categoria', 'asc')
             ->orderBy('nombre', 'asc')
-            ->get()->map(function($row) {
+            ->get()->map(function ($row) {
                 return [
-                    'id' => (int)$row->id,
+                    'id' => (int) $row->id,
                     'nombre' => $row->nombre,
                     'descripcion' => $row->descripcion,
-                    'precio' => (float)$row->precio,
+                    'precio' => (float) $row->precio,
                     'categoria' => $row->categoria,
                     'imagen_path' => ($row->imagen ?? null) ? '/uploads/productos/' . $row->imagen : null,
                     'habilitado' => $row->habilitado
@@ -199,13 +218,13 @@ class OrdenController extends Controller
 
         if (!$this->isAdmin($user)) {
             $query->where('o.mesero_id', $user->id);
-            
+
             // Filtro historial limpiado (Solo afecta a terminadas/canceladas)
             $userData = DB::table('usuarios')->find($user->id);
             if ($userData && $userData->limpiar_historial_at) {
-                $query->where(function($q) use ($userData) {
+                $query->where(function ($q) use ($userData) {
                     $q->whereNotIn('o.estado', ['completada', 'cancelada', 'cancelado'])
-                      ->orWhere('o.fecha', '>', $userData->limpiar_historial_at);
+                        ->orWhere('o.fecha', '>', $userData->limpiar_historial_at);
                 });
             }
         }
@@ -214,10 +233,10 @@ class OrdenController extends Controller
             $query->whereDate('o.fecha', $fecha);
         }
 
-        $ordenes = $query->get()->map(function($row) {
-            $row->id = (int)$row->id;
-            $row->total = (float)$row->total;
-            $row->items_count = (int)$row->items_count;
+        $ordenes = $query->get()->map(function ($row) {
+            $row->id = (int) $row->id;
+            $row->total = (float) $row->total;
+            $row->items_count = (int) $row->items_count;
             return $row;
         });
 
@@ -257,19 +276,19 @@ class OrdenController extends Controller
         $total_recalc = 0;
         $itemsArr = [];
         foreach ($items as $it) {
-            $sub = (float)$it->precio * (int)$it->cantidad;
+            $sub = (float) $it->precio * (int) $it->cantidad;
             $total_recalc += $sub;
             $itemsArr[] = [
-                'producto_id' => (int)$it->producto_id,
-                'cantidad' => (int)$it->cantidad,
+                'producto_id' => (int) $it->producto_id,
+                'cantidad' => (int) $it->cantidad,
                 'nombre' => $it->nombre,
-                'precio' => (float)$it->precio,
+                'precio' => (float) $it->precio,
                 'subtotal' => $sub,
                 'item_estado' => $it->item_estado,
             ];
         }
 
-        $orden->id = (int)$orden->id;
+        $orden->id = (int) $orden->id;
         $orden->total = $total_recalc;
         $orden->items = $itemsArr;
 
@@ -295,13 +314,14 @@ class OrdenController extends Controller
         $items_validos = [];
 
         foreach ($items as $item) {
-            $pid = (int)($item['producto_id'] ?? 0);
-            $cant = (int)($item['cantidad'] ?? 0);
-            if ($pid <= 0 || $cant <= 0) continue;
+            $pid = (int) ($item['producto_id'] ?? 0);
+            $cant = (int) ($item['cantidad'] ?? 0);
+            if ($pid <= 0 || $cant <= 0)
+                continue;
 
             $prod = DB::table('productos')->where('id', $pid)->where('habilitado', 1)->first();
             if ($prod) {
-                $total += (float)$prod->precio * $cant;
+                $total += (float) $prod->precio * $cant;
                 $items_validos[] = ['producto_id' => $pid, 'cantidad' => $cant];
             }
         }
@@ -377,12 +397,12 @@ class OrdenController extends Controller
 
         $total_adicional = 0;
         foreach ($items as $item) {
-            $pid = (int)($item['producto_id'] ?? 0);
-            $cant = (int)($item['cantidad'] ?? 0);
+            $pid = (int) ($item['producto_id'] ?? 0);
+            $cant = (int) ($item['cantidad'] ?? 0);
 
             $prod = DB::table('productos')->where('id', $pid)->first();
             if ($prod) {
-                $total_adicional += (float)$prod->precio * $cant;
+                $total_adicional += (float) $prod->precio * $cant;
                 DB::table('orden_items')->insert([
                     'orden_id' => $id,
                     'producto_id' => $pid,
@@ -410,7 +430,8 @@ class OrdenController extends Controller
         $coment = $request->input('comentarios', '');
 
         $orden = DB::table('ordenes')->where('id', $id)->first();
-        if (!$orden) return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
+        if (!$orden)
+            return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
 
         if (!$this->isAdmin($user) && $orden->mesero_id !== $user->id) {
             return response()->json(['error' => true, 'message' => 'Sin permiso para cancelar esta orden']);
@@ -430,8 +451,8 @@ class OrdenController extends Controller
     public function cancelarItem(Request $request, $id)
     {
         $user = $request->user();
-        $producto_id = (int)$request->input('producto_id');
-        $cantidad_cancelar = (int)$request->input('cantidad');
+        $producto_id = (int) $request->input('producto_id');
+        $cantidad_cancelar = (int) $request->input('cantidad');
         $motivo = $request->input('motivo', '');
         $coment = $request->input('comentarios', '');
 
@@ -440,22 +461,25 @@ class OrdenController extends Controller
         }
 
         $orden = DB::table('ordenes')->where('id', $id)->where('estado', '!=', 'cancelada')->first();
-        if (!$orden) return response()->json(['error' => true, 'message' => 'Orden no encontrada o cancelada']);
+        if (!$orden)
+            return response()->json(['error' => true, 'message' => 'Orden no encontrada o cancelada']);
 
         if (!$this->isAdmin($user) && $orden->mesero_id !== $user->id) {
             return response()->json(['error' => true, 'message' => 'Sin permiso']);
         }
 
         $item_row = DB::table('orden_items')->where('orden_id', $id)->where('producto_id', $producto_id)->first();
-        if (!$item_row) return response()->json(['error' => true, 'message' => 'Ese producto no está en la orden']);
-        if ($item_row->estado === 'entregado') return response()->json(['error' => true, 'message' => 'Producto entregado']);
+        if (!$item_row)
+            return response()->json(['error' => true, 'message' => 'Ese producto no está en la orden']);
+        if ($item_row->estado === 'entregado')
+            return response()->json(['error' => true, 'message' => 'Producto entregado']);
 
         if ($cantidad_cancelar > $item_row->cantidad) {
             return response()->json(['error' => true, 'message' => 'No puedes cancelar más de lo que hay']);
         }
 
         $precio_producto = DB::table('productos')->where('id', $producto_id)->value('precio') ?? 0;
-        $monto_restar = (float)$precio_producto * $cantidad_cancelar;
+        $monto_restar = (float) $precio_producto * $cantidad_cancelar;
 
         $nueva_cant = $item_row->cantidad - $cantidad_cancelar;
         if ($nueva_cant == 0) {
@@ -464,13 +488,16 @@ class OrdenController extends Controller
             DB::table('orden_items')->where('id', $item_row->id)->update(['cantidad' => $nueva_cant]);
         }
 
-        $nuevo_total = max(0, (float)$orden->total - $monto_restar);
+        $nuevo_total = max(0, (float) $orden->total - $monto_restar);
         DB::table('ordenes')->where('id', $id)->update(['total' => $nuevo_total]);
 
         DB::table('cancelaciones_items')->insert([
-            'orden_id' => $id, 'producto_id' => $producto_id,
-            'mesero_id' => $user->id, 'cantidad' => $cantidad_cancelar,
-            'motivo' => $motivo, 'comentarios' => $coment
+            'orden_id' => $id,
+            'producto_id' => $producto_id,
+            'mesero_id' => $user->id,
+            'cantidad' => $cantidad_cancelar,
+            'motivo' => $motivo,
+            'comentarios' => $coment
         ]);
 
         return response()->json(['error' => false, 'message' => 'Producto cancelado correctamente', 'nuevo_total' => $nuevo_total]);
@@ -481,7 +508,8 @@ class OrdenController extends Controller
     {
         $user = $request->user();
         $orden = DB::table('ordenes')->where('id', $id)->first();
-        if (!$orden) return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
+        if (!$orden)
+            return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
 
         if (!$this->isAdmin($user) && $orden->mesero_id !== $user->id) {
             return response()->json(['error' => true, 'message' => 'Sin permiso']);
@@ -495,7 +523,8 @@ class OrdenController extends Controller
     public function completar(Request $request, $id)
     {
         $orden = DB::table('ordenes')->where('id', $id)->first();
-        if (!$orden) return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
+        if (!$orden)
+            return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
 
         DB::table('ordenes')->where('id', $id)->update(['estado' => 'completada']);
         $this->liberarMesa($orden->mesa);
@@ -508,7 +537,8 @@ class OrdenController extends Controller
     {
         $metodo_pago = $request->input('metodo_pago', 'efectivo');
         $orden = DB::table('ordenes')->where('id', $id)->first();
-        if (!$orden) return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
+        if (!$orden)
+            return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
 
         $check_f = DB::table('facturacion')->where('orden_id', $id)->exists();
         if ($check_f) {
@@ -527,7 +557,8 @@ class OrdenController extends Controller
     public function entregarItem(Request $request, $id)
     {
         $producto_id = $request->input('producto_id');
-        if (!$producto_id) return response()->json(['error' => true, 'message' => 'IDs requeridos']);
+        if (!$producto_id)
+            return response()->json(['error' => true, 'message' => 'IDs requeridos']);
 
         DB::table('orden_items')->where('orden_id', $id)->where('producto_id', $producto_id)->where('estado', 'listo')->update(['estado' => 'entregado']);
 
@@ -543,7 +574,7 @@ class OrdenController extends Controller
     public function entregarTodo(Request $request, $id)
     {
         DB::table('orden_items')->where('orden_id', $id)->where('estado', 'listo')->update(['estado' => 'entregado']);
-        
+
         $pendientes = DB::table('orden_items')->where('orden_id', $id)->whereNotIn('estado', ['entregado', 'cancelado'])->count();
         if ($pendientes === 0) {
             DB::table('ordenes')->where('id', $id)->update(['estado' => 'entregado']);
@@ -564,7 +595,8 @@ class OrdenController extends Controller
     }
 
     // Helper method
-    private function liberarMesa($mesa_num) {
+    private function liberarMesa($mesa_num)
+    {
         $m = DB::table('mesas')->where('numero', $mesa_num)->first();
         if ($m) {
             $check_res = DB::table('reservaciones')->where('mesa_id', $m->id)->where('estado', 'pendiente')->whereDate('fecha', Carbon::today())->exists();
