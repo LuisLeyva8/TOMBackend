@@ -1,104 +1,84 @@
-# ServiCore-Laravel | Backend & IA Infrastructure
+# ServiCore-Laravel (Backend Principal)
 
-Este repositorio contiene el núcleo lógico de la plataforma ¡TomaPedidos!, incluyendo el motor de base de datos, la API RESTful y el microservicio de Inteligencia Artificial.
+## Descripción
+El motor principal del sistema ServiCore, construido en **Laravel 11** con **MariaDB**, encargado de la lógica de negocio, control de inventario, gestión de órdenes y autenticación segura con **Sanctum**.
 
-## 🏗️ Arquitectura Técnica
+## Arquitectura
+Este backend expone una API REST consumida principalmente por el **Frontend Angular**.
+Se conecta a la base de datos MariaDB para persistencia de datos.
 
-### 1. Backend (Laravel 11)
-*   **Lenguaje:** PHP 8.2+
-*   **Framework:** Laravel 11
-*   **Autenticación:** JWT (JSON Web Tokens) personalizada con soporte para sesiones persistentes y revalidación administrativa.
-*   **Responsabilidades:** Gestión de inventarios, procesamiento de órdenes, lógica de facturación electrónica y comunicación con el frontend.
+## Requisitos
+- **PHP** 8.2+
+- **Composer** 2.6+
+- **MariaDB** 10.11+
+- **Docker** (opcional para ejecutar con docker-compose)
 
-### 2. Base de Datos (MariaDB 10.11)
-*   **Motor:** MariaDB administrado vía Docker.
-*   **Puerto de acceso local:** `3317` (mapeado desde el 3306 interno).
-*   **Esquema:** Basado en un diseño relacional optimizado para restaurantes con 25 tablas core (Usuarios, Mesas, Órdenes, Facturación, Inventarios, etc.).
+## Variables de entorno (.env)
 
-### 3. IA Service (Microservicio Python)
-*   **Framework:** FastAPI.
-*   **Ubicación:** `./ai-service`.
-*   **Tecnologías:** LangChain, OpenAI/Gemini (dependiendo de configuración).
-*   **Túnel:** Utiliza `Cloudflared` para exposición segura de la API de IA.
-
----
-
-## 🚀 Despliegue con Docker (Recomendado)
-
-El sistema está orquestado para levantarse completamente con un solo comando:
+Debes crear un archivo `.env` basado en `.env.example`:
 
 ```bash
-docker compose up -d --build
+cp .env.example .env
+php artisan key:generate
 ```
 
-### Servicios incluidos:
-*   **pos_backend_laravel:** Servidor web en `http://localhost:8000`.
-*   **pos_db_laravel:** Servidor MariaDB.
-*   **pos_ia_laravel:** Microservicio de IA en `http://localhost:8001`.
-*   **pos_tunnel_backend / pos_tunnel_ai:** Puentes de comunicación segura vía Cloudflare.
+Variables clave:
+- `DB_HOST`: Host de tu MariaDB (ej. `localhost` o `db` si usas Docker).
+- `FRONTEND_URL`: URL donde corre tu Angular (ej. `http://localhost:4200`).
+- `AI_SERVICE_URL`: URL del microservicio de IA (ej. `http://localhost:8001`).
 
 ---
 
-## 🌐 Túneles Cloudflare
+## Configuración para Desarrollo Local
 
-El sistema incluye soporte nativo para **Cloudflare Tunnels**, permitiendo exponer la API y el servicio de IA a internet de forma segura sin abrir puertos en el router.
+1. Instalar dependencias:
+   ```bash
+   composer install
+   ```
+2. Configurar Base de Datos:
+   - Crea la base de datos en MariaDB (ej. `pos_restaurante`).
+   - Configura las credenciales en tu `.env`.
+3. Ejecutar Migraciones y Seeds:
+   ```bash
+   php artisan migrate --seed
+   ```
+4. Ejecutar Servidor:
+   ```bash
+   php artisan serve --port=8000
+   ```
+   El backend estará disponible en: `http://localhost:8000`
 
-### Configuración de Túneles
-1.  En la raíz de `ServiCore-Laravel/`, asegúrate de tener tu archivo `.env`.
-2.  Agrega los tokens proporcionados por tu panel de Cloudflare (Zero Trust):
-    ```env
-    TUNNEL_BACKEND_TOKEN=tu_token_aqui
-    TUNNEL_AI_TOKEN=tu_token_aqui
-    ```
-3.  Reinicia los servicios: `docker compose up -d`.
+---
 
-### Cómo obtener las URLs
-Si configuraste los túneles en el panel de Cloudflare, las URLs serán las que definiste (ej: `api.tu-restaurante.com`). 
+## Uso con Túneles (ngrok / cloudflared)
+Si necesitas exponer el backend a internet:
 
-Para verificar que los túneles se han conectado correctamente, revisa los logs de los contenedores de túnel:
+1. Ejecuta el túnel:
+   ```bash
+   cloudflared tunnel --url http://localhost:8000
+   ```
+2. Toma la URL generada (ej. `https://xxxx.trycloudflare.com`).
+3. Actualiza en el **Frontend Angular (environment.ts)** la variable `apiUrl` con esta nueva URL.
+4. Actualiza en este backend el `.env`:
+   ```bash
+   SANCTUM_STATEFUL_DOMAINS=tu-dominio-frontend.com
+   CORS_ALLOWED_ORIGINS=https://tu-dominio-frontend.com
+   ```
+
+---
+
+## Configuración para Producción
+1. Configura `APP_ENV=production` y `APP_DEBUG=false`.
+2. Ejecuta: `php artisan config:cache && php artisan route:cache`.
+3. Configura Nginx o Apache para servir la carpeta `/public`.
+4. Asegúrate de configurar un cron job para `php artisan schedule:run`.
+
+---
+
+## Ejecución con Docker (Simplificado)
+Este proyecto incluye un `docker-compose.yml` que levanta el Backend, la Base de Datos y el Microservicio de IA:
+
 ```bash
-# Para el túnel del Backend
-docker logs pos_tunnel_backend
-
-# Para el túnel de la IA
-docker logs pos_tunnel_ai
+docker compose up -d
 ```
-Si el log muestra `Connected`, el servicio ya es accesible desde el exterior.
-
----
-
-## 🧠 Microservicio de IA (Python)
-
-El microservicio de IA se encuentra en `./ai-service`. Funciona de forma independiente pero está integrado en la red de Docker.
-
-
----
-
-## 🗄️ Gestión de la Base de Datos
-
-### Migraciones Core
-El proyecto utiliza migraciones de Laravel para mantener la integridad del esquema SQL. Si instalas el proyecto por primera vez, ejecuta:
-
-```bash
-docker exec pos_backend_laravel php artisan migrate
-```
-
-### Tablas Críticas
-*   **facturacion:** Almacena datos CFDI y tokens de acceso público.
-*   **inventario:** Control de stock y maestros de productos.
-*   **usuarios:** Roles (Admin, Mesero, Cajero, Cocinero) y logs de limpieza de historial.
-
----
-
-## 🔐 Seguridad y API
-
-*   **Rutas Protegidas:** La mayoría de las rutas `/api/` requieren un token Bearer JWT.
-*   **Excepción de Facturación:** La ruta `api/caja/facturacion?token=...` permite acceso público sin JWT mediante validación de token hexadecimal único, permitiendo la consulta de facturas externas.
-
----
-
-## 🛠️ Comandos de Mantenimiento
-
-*   **Limpiar Cache:** `docker exec pos_backend_laravel php artisan cache:clear`
-*   **Verificar Tablas:** `docker exec pos_backend_laravel php artisan list_tables.php` (vía script de utilidad).
-*   **Reiniciar IA:** `docker compose restart ai-service`
+Nota: Requiere que tengas Docker y Docker Compose instalados.
