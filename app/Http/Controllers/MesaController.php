@@ -33,8 +33,7 @@ class MesaController extends Controller
         try {
             $query = DB::table('mesas')
                 ->select('id', 'numero', 'capacidad', 'estado',
-                DB::raw('(SELECT COUNT(*) FROM ordenes WHERE mesa_id = mesas.id) as num_ordenes'),
-                'updated_at as ultima_actualizacion'
+                DB::raw('(SELECT COUNT(*) FROM ordenes WHERE mesa = CAST(mesas.numero AS CHAR) AND estado NOT IN ("cancelada", "completada")) as num_ordenes')
             )
                 ->orderBy('numero');
 
@@ -77,8 +76,6 @@ class MesaController extends Controller
                 'numero' => $request->numero,
                 'capacidad' => $request->capacidad,
                 'estado' => 'libre',
-                'created_at' => now(),
-                'updated_at' => now(),
             ]);
 
             return response()->json(['error' => false, 'message' => 'Mesa creada correctamente.', 'id' => $id]);
@@ -97,7 +94,7 @@ class MesaController extends Controller
         $request->validate(['estado' => 'required|string|in:libre,ocupada,reservada,mantenimiento']);
 
         try {
-            DB::table('mesas')->where('id', $id)->update(['estado' => $request->estado, 'updated_at' => now()]);
+            DB::table('mesas')->where('id', $id)->update(['estado' => $request->estado]);
             return response()->json(['error' => false, 'message' => 'Estado de mesa actualizado.']);
         }
         catch (\Throwable $e) {

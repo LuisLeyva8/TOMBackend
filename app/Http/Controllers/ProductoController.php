@@ -34,7 +34,7 @@ class ProductoController extends Controller
     {
         try {
             $productos = DB::table('productos')
-                ->select('id', 'nombre', 'descripcion', 'precio', 'categoria', 'imagen_path as imagen', 'habilitado')
+                ->select('id', 'nombre', 'descripcion', 'precio', 'categoria', 'imagen as imagen', 'habilitado')
                 ->orderBy('categoria')
                 ->orderBy('nombre')
                 ->get();
@@ -72,10 +72,8 @@ class ProductoController extends Controller
                 'descripcion' => $request->descripcion ?? '',
                 'precio' => $request->precio,
                 'categoria' => $request->categoria,
-                'imagen_path' => $imagenPath,
+                'imagen' => $imagenPath,
                 'habilitado' => 1,
-                'created_at' => now(),
-                'updated_at' => now(),
             ]);
 
             return response()->json(['error' => false, 'message' => 'Producto creado.', 'id' => $id]);
@@ -103,14 +101,13 @@ class ProductoController extends Controller
                 'descripcion' => $request->descripcion ?? '',
                 'precio' => $request->precio,
                 'categoria' => $request->categoria,
-                'updated_at' => now(),
             ];
 
             if ($request->hasFile('imagen')) {
-                $existente = DB::table('productos')->where('id', $id)->value('imagen_path');
+                $existente = DB::table('productos')->where('id', $id)->value('imagen');
                 if ($existente)
                     Storage::disk('public')->delete($existente);
-                $data['imagen_path'] = $request->file('imagen')->store('productos', 'public');
+                $data['imagen'] = $request->file('imagen')->store('productos', 'public');
             }
 
             DB::table('productos')->where('id', $id)->update($data);
@@ -131,7 +128,7 @@ class ProductoController extends Controller
         $request->validate(['habilitado' => 'required|integer|in:0,1']);
 
         try {
-            DB::table('productos')->where('id', $id)->update(['habilitado' => $request->habilitado, 'updated_at' => now()]);
+            DB::table('productos')->where('id', $id)->update(['habilitado' => $request->habilitado]);
             return response()->json(['error' => false, 'message' => 'Estado del producto actualizado.']);
         }
         catch (\Throwable $e) {
@@ -145,7 +142,7 @@ class ProductoController extends Controller
     public function eliminar(int $id)
     {
         try {
-            $existente = DB::table('productos')->where('id', $id)->value('imagen_path');
+            $existente = DB::table('productos')->where('id', $id)->value('imagen');
             if ($existente)
                 Storage::disk('public')->delete($existente);
 

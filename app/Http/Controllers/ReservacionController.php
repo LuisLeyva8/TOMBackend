@@ -37,16 +37,12 @@ class ReservacionController extends Controller
                 'r.id',
                 'r.mesa_id',
                 'm.numero as numero_mesa',
-                'r.nombre_cliente',
+                'r.cliente as nombre_cliente',
                 'r.fecha',
                 'r.hora',
-                'r.hora_fin',
-                'r.hora_llegada',
-                'r.hora_salida',
-                'r.tipo',
                 'r.personas',
                 'r.estado',
-                'r.created_at as fecha_creacion'
+                'r.fecha_creacion'
             )
                 ->orderBy('r.hora');
 
@@ -79,18 +75,19 @@ class ReservacionController extends Controller
         try {
             $id = DB::table('reservaciones')->insertGetId([
                 'mesa_id' => $request->mesa_id,
-                'nombre_cliente' => $request->nombre_cliente,
+                'cliente' => $request->nombre_cliente,
                 'fecha' => $request->fecha,
                 'hora' => $request->hora,
-                'hora_fin' => $request->hora_fin,
+                'fecha_hora' => $request->fecha . ' ' . $request->hora,
                 'personas' => $request->personas,
                 'estado' => 'pendiente',
-                'created_at' => now(),
-                'updated_at' => now(),
             ]);
 
-            // Marcar mesa como reservada
-            DB::table('mesas')->where('id', $request->mesa_id)->update(['estado' => 'reservada']);
+            // Marcar mesa como reservada solo si es para hoy
+            $hoy = date('Y-m-d');
+            if ($request->fecha === $hoy) {
+                DB::table('mesas')->where('id', $request->mesa_id)->update(['estado' => 'reservada']);
+            }
 
             return response()->json(['error' => false, 'message' => 'Reservación creada.', 'id' => $id]);
         }
@@ -108,16 +105,25 @@ class ReservacionController extends Controller
         $request->validate(['estado' => 'required|string|in:pendiente,completada,cancelada,no_show']);
 
         try {
-            $data = ['estado' => $request->estado, 'updated_at' => now()];
-
-            if ($request->estado === 'completada') {
-                $data['hora_llegada'] = now()->toTimeString();
-            }
-            elseif (in_array($request->estado, ['cancelada', 'no_show'])) {
-                $data['hora_salida'] = now()->toTimeString();
-            }
-
+            $data = ['estado' => $request->estado];
             DB::table('reservaciones')->where('id', $id)->update($data);
+
+            // Si se cancela o es no-show, intentar liberar la mesa
+            if (in_array($request->estado, ['cancelada', 'no_show'])) {
+                $reservacion = DB::table('reservaciones')->find($id);
+                if ($reservacion) {
+                    $hasOtherPendientes = DB::table('reservaciones')
+                        ->where('mesa_id', $reservacion->mesa_id)
+                        ->where('estado', 'pendiente')
+                        ->exists();
+
+                    if (!$hasOtherPendientes) {
+                        DB::table('mesas')->where('id', $reservacion->mesa_id)
+                            ->where('estado', 'reservada')
+                            ->update(['estado' => 'libre']);
+                    }
+                }
+            }
 
             return response()->json(['error' => false, 'message' => 'Estado de reservación actualizado.']);
         }
@@ -142,12 +148,10 @@ class ReservacionController extends Controller
         try {
             DB::table('reservaciones')->where('id', $id)->update([
                 'mesa_id' => $request->mesa_id,
-                'nombre_cliente' => $request->nombre_cliente,
+                'cliente' => $request->nombre_cliente,
                 'fecha' => $request->fecha,
                 'hora' => $request->hora,
-                'hora_fin' => $request->hora_fin,
                 'personas' => $request->personas,
-                'updated_at' => now(),
             ]);
 
             return response()->json(['error' => false, 'message' => 'Reservación actualizada.']);

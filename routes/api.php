@@ -19,8 +19,9 @@ use App\Http\Controllers\InventarioController;
 Route::post('/login', [AuthController::class , 'login']);
 Route::get('/logout', [AuthController::class , 'logout']);
 
-// ─── Rutas protegidas (requieren Bearer token de Sanctum) ────────────────────
-Route::middleware('auth:sanctum')->group(function () {
+// ─── Rutas protegidas (Manejadas por JWT legacy) ─────────────────────────────
+Route::middleware('jwt')->group(function () {
+    Route::post('/refresh-token', [AuthController::class , 'refresh']);
 
     // ── Dashboard ────────────────────────────────────────────────────────────
     // Migra: /api/get_dashboard_stats.php
@@ -37,6 +38,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/productos', [OrdenController::class , 'getProductos']);
             Route::get('/mis-ordenes', [OrdenController::class , 'getMisOrdenes']);
             Route::get('/activas', [OrdenController::class , 'activas']);
+            Route::post('/limpiar-historial', [OrdenController::class , 'limpiarHistorial']);
         }
         );
 
@@ -64,6 +66,7 @@ Route::middleware('auth:sanctum')->group(function () {
         // ── Reportes ──────────────────────────────────────────────────────────────
         // Migra: /api/generar_reporte.php
         Route::get('/reportes', [ReporteController::class , 'generar']);
+        Route::get('/reporte_directo.php', [ReporteController::class , 'exportarPDF']);
 
         // ── Empleados ─────────────────────────────────────────────────────────────
         // Migra: /api/empleados.php
@@ -95,7 +98,6 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/cocina/rechazar-item', [CocinaController::class , 'rechazarItem']);
 
         // ── Caja / Cajero ─────────────────────────────────────────────────────────
-        // Migra: /api/cajero.php + /api/obtener_facturacion.php + etc.
         Route::get('/caja', [CajaController::class , 'getData']);
         Route::post('/caja/abrir', [CajaController::class , 'abrirCaja']);
         Route::post('/caja/corte', [CajaController::class , 'generarCorte']);
@@ -106,7 +108,6 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/caja/revalidar-admin', [CajaController::class , 'revalidarAdmin']);
 
         // ── Inventario ────────────────────────────────────────────────────────────
-        // Migra: /api/inventario.php
         Route::get('/inventario', [InventarioController::class , 'index']);
         Route::get('/inventario/categorias', [InventarioController::class , 'categorias']);
         Route::get('/inventario/{id}', [InventarioController::class , 'show']);
@@ -114,7 +115,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/inventario', [InventarioController::class , 'crear']);
         Route::put('/inventario/{id}', [InventarioController::class , 'actualizar']);
         Route::delete('/inventario/{id}', [InventarioController::class , 'eliminar']);
-        Route::patch('/inventario/movimiento', [InventarioController::class , 'registrarMovimiento']);    });
+        Route::patch('/inventario/movimiento', [InventarioController::class , 'registrarMovimiento']);
+    });
+
 
 // ─── Rutas de compatibilidad con nombres PHP (opcional) ───────────────────────
 // Descomenta si el Angular sigue apuntando a las URLs .php originales

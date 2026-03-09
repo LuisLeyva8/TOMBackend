@@ -1,0 +1,579 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Carbon\Carbon;
+
+class OrdenController extends Controller
+{
+    private function isAdmin($user) {
+        return $user->categoria_id == 1; // 1 = Admin
+    }
+
+    private function isCaja($user) {
+        return $user->categoria_id == 4; // 4 = Cajero
+    }
+
+    // GET /api/ordenes (Historial de Órdenes)
+    public function index(Request $request) {
+        $user = $request->user();
+        $es_admin = $this->isAdmin($user);
+        $es_mesero = ($user->categoria_id == 2);
+
+        $limit = $request->query('limit', 50);
+        $offset = $request->query('offset', 0);
+        $fecha = $request->query('fecha');
+        $mesa = $request->query('mesa');
+        $estado = $request->query('estado');
+        $mesero_id = $request->query('mesero_id');
+
+        $query = DB::table('ordenes as o')
+            ->leftJoin('usuarios as u', 'o.mesero_id', '=', 'u.id')
+            ->leftJoin('orden_items as oi', 'o.id', '=', 'oi.orden_id')
+            ->leftJoin('productos as p', 'oi.producto_id', '=', 'p.id')
+            ->select(
+                'o.id', 'o.mesa', 'o.estado', 'o.fecha',
+                DB::raw("DATE_FORMAT(o.fecha, '%d/%m/%Y %H:%i') as fecha_formateada"),
+                'u.usuario as nombre_mesero',
+                DB::raw('COUNT(oi.id) as items_count'),
+                DB::raw('COALESCE(SUM(oi.cantidad * p.precio), 0) as total')
+            )
+            ->groupBy('o.id', 'o.mesa', 'o.estado', 'o.fecha', 'u.usuario')
+            ->orderBy('o.fecha', 'desc');
+
+        if ($es_mesero) {
+            $query->where('o.mesero_id', $user->id);
+        }
+
+        // Si no hay filtros, mostrar últimos 30 días para evitar que se vea vacío al inicio
+        if (!$fecha && !$mesa && !$estado && !$mesero_id) {
+            $query->where('o.fecha', '>=', Carbon::now()->subDays(30));
+        }
+
+        if ($fecha) $query->whereDate('o.fecha', $fecha);
+        if ($mesa) $query->where('o.mesa', $mesa);
+        if ($estado) $query->where('o.estado', $estado);
+        if ($es_admin && $mesero_id) $query->where('o.mesero_id', $mesero_id);
+
+        // Clonar para el total antes de aplicar limit/offset
+        $total_count = DB::table(DB::raw("({$query->toSql()}) as t"))
+            ->mergeBindings($query)
+            ->count();
+            
+        $ordenes = $query->limit($limit)->offset($offset)->get();
+
+        // Obtener listas de filtros
+        $mesas_filtros = DB::table('ordenes')->distinct()->orderBy('mesa')->pluck('mesa');
+        $fechas_filtros = DB::table('ordenes')->selectRaw('DATE(fecha) as fecha')->distinct()->orderBy('fecha', 'desc')->pluck('fecha');
+        
+        $meseros_filtros = [];
+        if ($es_admin) {
+            $meseros_filtros = DB::table('usuarios')->where('categoria_id', 2)->select('id', 'usuario as nombre')->get();
+        }
+
+        return response()->json([
+            'error' => false,
+            'ordenes' => $ordenes,
+            'total_resultados' => $total_count,
+            'filtros' => [
+                'mesas' => $mesas_filtros,
+                'fechas' => $fechas_filtros,
+                'meseros' => $meseros_filtros
+            ]
+        ]);
+    }
+
+    // GET /api/mesero/activas
+    public function activas(Request $request)
+    {
+        $user = $request->user();
+        $query = DB::table('ordenes as o')
+            ->join('usuarios as u', 'o.mesero_id', '=', 'u.id')
+            ->select('o.id', 'o.mesa', 'o.estado', 'o.total', 'o.fecha', 'u.usuario as mesero_nombre')
+            ->whereIn('o.estado', ['pendiente', 'preparacion', 'listo', 'preparando', 'entregado', 'por_pagar'])
+            ->whereDate('o.fecha', Carbon::today());
+
+        if (!$this->isAdmin($user) && !$this->isCaja($user)) {
+            $query->where('o.mesero_id', $user->id);
+        }
+
+        $ordenes_activas = $query->orderBy('o.fecha', 'desc')->get();
+
+        return response()->json(['error' => false, 'ordenes' => $ordenes_activas]);
+    }
+
+    // GET /api/mesero/mesas
+    public function getMesas(Request $request)
+    {
+        $mesas = DB::table('mesas')->orderBy('numero', 'asc')->get()->map(function($m) {
+            $m->numero = (string)$m->numero;
+            $m->id = (int)$m->id;
+            $m->capacidad = (int)($m->capacidad ?? 4);
+            return (array)$m;
+        })->toArray();
+
+        $ord_res = DB::table('ordenes as o')
+            ->select('o.mesa', 'o.id as orden_id', 'o.estado', 'o.total', 'o.fecha', 'o.comentarios')
+            ->selectRaw("(SELECT COUNT(*) FROM orden_items oi WHERE oi.orden_id = o.id AND oi.estado = 'listo') as items_listos")
+            ->whereIn('o.estado', ['pendiente', 'preparacion', 'listo', 'preparando', 'entregado', 'por_pagar'])
+            ->whereDate('o.fecha', Carbon::today())
+            ->orderBy('o.fecha', 'desc')
+            ->get();
+
+        $ordenes_activas = [];
+        foreach ($ord_res as $r) {
+            $mesa_num = (string)$r->mesa;
+            if (!isset($ordenes_activas[$mesa_num])) {
+                $ordenes_activas[$mesa_num] = [
+                    'orden_id' => (int)$r->orden_id,
+                    'estado' => $r->estado,
+                    'total' => (float)$r->total,
+                    'fecha' => $r->fecha,
+                    'comentarios' => $r->comentarios ?? '',
+                    'items_listos' => (int)($r->items_listos ?? 0),
+                ];
+            }
+        }
+
+        $res_hoy = DB::table('reservaciones')
+            ->where('fecha', Carbon::today())
+            ->where('estado', 'pendiente')
+            ->pluck('hora', 'mesa_id')
+            ->toArray();
+
+        foreach ($mesas as $key => $m) {
+            $m['orden_activa'] = $ordenes_activas[$m['numero']] ?? null;
+            
+            if ($m['estado'] === 'libre' && isset($res_hoy[$m['id']])) {
+                $check_time = Carbon::parse($res_hoy[$m['id']]);
+                if ($check_time->diffInHours(Carbon::now(), false) >= -2 && $check_time->diffInHours(Carbon::now(), false) <= 0) {
+                    $m['estado'] = 'reservada';
+                    $m['proxima_reserva'] = substr($res_hoy[$m['id']], 0, 5);
+                }
+            }
+            $mesas[$key] = $m;
+        }
+
+        return response()->json(['error' => false, 'mesas' => $mesas]);
+    }
+
+    // GET /api/mesero/productos
+    public function getProductos(Request $request)
+    {
+        $productos = DB::table('productos')
+            ->where('habilitado', 1)
+            ->orderBy('categoria', 'asc')
+            ->orderBy('nombre', 'asc')
+            ->get()->map(function($row) {
+                return [
+                    'id' => (int)$row->id,
+                    'nombre' => $row->nombre,
+                    'descripcion' => $row->descripcion,
+                    'precio' => (float)$row->precio,
+                    'categoria' => $row->categoria,
+                    'imagen_path' => ($row->imagen ?? null) ? '/uploads/productos/' . $row->imagen : null,
+                    'habilitado' => $row->habilitado
+                ];
+            })->toArray();
+
+        $categorias = collect($productos)->pluck('categoria')->filter()->unique()->values()->toArray();
+
+        return response()->json(['error' => false, 'productos' => $productos, 'categorias' => $categorias]);
+    }
+
+    // GET /api/mesero/mis-ordenes
+    public function getMisOrdenes(Request $request)
+    {
+        $user = $request->user();
+        $fecha = $request->query('fecha');
+
+        $query = DB::table('ordenes as o')
+            ->join('usuarios as u', 'o.mesero_id', '=', 'u.id')
+            ->leftJoin('orden_items as oi', 'oi.orden_id', '=', 'o.id')
+            ->select('o.id', 'o.mesa', 'o.estado', 'o.total', 'o.fecha', 'o.comentarios', 'u.usuario as mesero_nombre')
+            ->selectRaw('COUNT(oi.id) as items_count')
+            ->groupBy('o.id', 'o.mesa', 'o.estado', 'o.total', 'o.fecha', 'o.comentarios', 'u.usuario')
+            ->orderBy('o.fecha', 'desc');
+
+        if (!$this->isAdmin($user)) {
+            $query->where('o.mesero_id', $user->id);
+            
+            // Filtro historial limpiado (Solo afecta a terminadas/canceladas)
+            $userData = DB::table('usuarios')->find($user->id);
+            if ($userData && $userData->limpiar_historial_at) {
+                $query->where(function($q) use ($userData) {
+                    $q->whereNotIn('o.estado', ['completada', 'cancelada', 'cancelado'])
+                      ->orWhere('o.fecha', '>', $userData->limpiar_historial_at);
+                });
+            }
+        }
+
+        if ($fecha) {
+            $query->whereDate('o.fecha', $fecha);
+        }
+
+        $ordenes = $query->get()->map(function($row) {
+            $row->id = (int)$row->id;
+            $row->total = (float)$row->total;
+            $row->items_count = (int)$row->items_count;
+            return $row;
+        });
+
+        return response()->json(['error' => false, 'ordenes' => $ordenes]);
+    }
+
+    // POST /api/mesero/limpiar-historial
+    public function limpiarHistorial(Request $request)
+    {
+        $user = $request->user();
+        DB::table('usuarios')->where('id', $user->id)->update([
+            'limpiar_historial_at' => Carbon::now()
+        ]);
+
+        return response()->json(['error' => false, 'message' => 'Historial de órdenes limpiado']);
+    }
+
+    // GET /api/ordenes/{id}
+    public function detalle(Request $request, $id)
+    {
+        $orden = DB::table('ordenes as o')
+            ->join('usuarios as u', 'o.mesero_id', '=', 'u.id')
+            ->select('o.id', 'o.mesa', 'o.estado', 'o.total', 'o.fecha', 'o.comentarios', 'u.usuario as mesero_nombre')
+            ->where('o.id', $id)
+            ->first();
+
+        if (!$orden) {
+            return response()->json(['error' => true, 'message' => 'Orden no encontrada'], 404);
+        }
+
+        $items = DB::table('orden_items as oi')
+            ->join('productos as p', 'oi.producto_id', '=', 'p.id')
+            ->select('oi.producto_id', 'oi.cantidad', 'oi.estado as item_estado', 'p.nombre', 'p.precio')
+            ->where('oi.orden_id', $id)
+            ->get();
+
+        $total_recalc = 0;
+        $itemsArr = [];
+        foreach ($items as $it) {
+            $sub = (float)$it->precio * (int)$it->cantidad;
+            $total_recalc += $sub;
+            $itemsArr[] = [
+                'producto_id' => (int)$it->producto_id,
+                'cantidad' => (int)$it->cantidad,
+                'nombre' => $it->nombre,
+                'precio' => (float)$it->precio,
+                'subtotal' => $sub,
+                'item_estado' => $it->item_estado,
+            ];
+        }
+
+        $orden->id = (int)$orden->id;
+        $orden->total = $total_recalc;
+        $orden->items = $itemsArr;
+
+        return response()->json(['error' => false, 'orden' => $orden]);
+    }
+
+    // POST /api/ordenes
+    public function crear(Request $request)
+    {
+        $user = $request->user();
+        $mesa = $request->input('mesa');
+        $comentarios = $request->input('comentarios', '');
+        $items = $request->input('items', []);
+
+        if (empty($mesa)) {
+            return response()->json(['error' => true, 'message' => 'Debe especificar una mesa']);
+        }
+        if (empty($items)) {
+            return response()->json(['error' => true, 'message' => 'Debe agregar al menos un producto']);
+        }
+
+        $total = 0.0;
+        $items_validos = [];
+
+        foreach ($items as $item) {
+            $pid = (int)($item['producto_id'] ?? 0);
+            $cant = (int)($item['cantidad'] ?? 0);
+            if ($pid <= 0 || $cant <= 0) continue;
+
+            $prod = DB::table('productos')->where('id', $pid)->where('habilitado', 1)->first();
+            if ($prod) {
+                $total += (float)$prod->precio * $cant;
+                $items_validos[] = ['producto_id' => $pid, 'cantidad' => $cant];
+            }
+        }
+
+        if (empty($items_validos)) {
+            return response()->json(['error' => true, 'message' => 'Ningún producto válido seleccionado']);
+        }
+
+        DB::beginTransaction();
+        try {
+            $orden_id = DB::table('ordenes')->insertGetId([
+                'mesero_id' => $user->id,
+                'mesa' => $mesa,
+                'comentarios' => $comentarios,
+                'estado' => 'pendiente',
+                'fecha' => Carbon::now(),
+                'total' => $total
+            ]);
+
+            foreach ($items_validos as $iv) {
+                DB::table('orden_items')->insert([
+                    'orden_id' => $orden_id,
+                    'producto_id' => $iv['producto_id'],
+                    'cantidad' => $iv['cantidad'],
+                    'estado' => 'pendiente'
+                ]);
+            }
+
+            DB::table('mesas')->where('numero', $mesa)->update(['estado' => 'ocupada']);
+
+            $res_mesa = DB::table('mesas')->where('numero', $mesa)->first();
+            if ($res_mesa) {
+                $check_res = DB::table('reservaciones')
+                    ->where('mesa_id', $res_mesa->id)
+                    ->where('estado', 'completada')
+                    ->whereDate('fecha', Carbon::today())
+                    ->whereNull('hora_salida')
+                    ->exists();
+
+                if (!$check_res) {
+                    DB::table('reservaciones')->insert([
+                        'mesa_id' => $res_mesa->id,
+                        'cliente' => 'Cliente (Walk-in)',
+                        'fecha' => Carbon::today(),
+                        'hora' => Carbon::now()->format('H:i:s'),
+                        'fecha_hora' => Carbon::now(),
+                        'personas' => 2,
+                        'estado' => 'completada',
+                    ]);
+                }
+            }
+            DB::commit();
+
+            return response()->json([
+                'error' => false,
+                'message' => 'Orden creada exitosamente',
+                'orden_id' => $orden_id,
+                'total' => $total,
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json(['error' => true, 'message' => 'Error: ' . $e->getMessage()], 500);
+        }
+    }
+
+    // POST /api/ordenes/{id}/agregar-items
+    public function agregarItems(Request $request, $id)
+    {
+        $items = $request->input('items', []);
+        if (empty($items)) {
+            return response()->json(['error' => true, 'message' => 'Faltan parámetros']);
+        }
+
+        $total_adicional = 0;
+        foreach ($items as $item) {
+            $pid = (int)($item['producto_id'] ?? 0);
+            $cant = (int)($item['cantidad'] ?? 0);
+
+            $prod = DB::table('productos')->where('id', $pid)->first();
+            if ($prod) {
+                $total_adicional += (float)$prod->precio * $cant;
+                DB::table('orden_items')->insert([
+                    'orden_id' => $id,
+                    'producto_id' => $pid,
+                    'cantidad' => $cant,
+                    'estado' => 'pendiente'
+                ]);
+            }
+        }
+
+        DB::table('ordenes')->where('id', $id)->update([
+            'total' => DB::raw("total + $total_adicional"),
+            'estado' => 'pendiente'
+        ]);
+
+        $nuevo_total = DB::table('ordenes')->where('id', $id)->value('total');
+
+        return response()->json(['error' => false, 'message' => 'Productos agregados correctamente', 'total' => $nuevo_total]);
+    }
+
+    // POST /api/ordenes/{id}/cancelar
+    public function cancelar(Request $request, $id)
+    {
+        $user = $request->user();
+        $motivo = $request->input('motivo', '');
+        $coment = $request->input('comentarios', '');
+
+        $orden = DB::table('ordenes')->where('id', $id)->first();
+        if (!$orden) return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
+
+        if (!$this->isAdmin($user) && $orden->mesero_id !== $user->id) {
+            return response()->json(['error' => true, 'message' => 'Sin permiso para cancelar esta orden']);
+        }
+
+        DB::table('ordenes')->where('id', $id)->update([
+            'estado' => 'cancelada',
+            'comentarios' => DB::raw("CONCAT(COALESCE(comentarios, ''), '\\n[Cancelada] Motivo: ', '$motivo', ' | ', '$coment')")
+        ]);
+
+        $this->liberarMesa($orden->mesa);
+
+        return response()->json(['error' => false, 'message' => 'Orden cancelada correctamente']);
+    }
+
+    // POST /api/ordenes/{id}/cancelar-item
+    public function cancelarItem(Request $request, $id)
+    {
+        $user = $request->user();
+        $producto_id = (int)$request->input('producto_id');
+        $cantidad_cancelar = (int)$request->input('cantidad');
+        $motivo = $request->input('motivo', '');
+        $coment = $request->input('comentarios', '');
+
+        if (!$producto_id || $cantidad_cancelar <= 0 || empty($motivo)) {
+            return response()->json(['error' => true, 'message' => 'Faltan parámetros o la cantidad es inválida']);
+        }
+
+        $orden = DB::table('ordenes')->where('id', $id)->where('estado', '!=', 'cancelada')->first();
+        if (!$orden) return response()->json(['error' => true, 'message' => 'Orden no encontrada o cancelada']);
+
+        if (!$this->isAdmin($user) && $orden->mesero_id !== $user->id) {
+            return response()->json(['error' => true, 'message' => 'Sin permiso']);
+        }
+
+        $item_row = DB::table('orden_items')->where('orden_id', $id)->where('producto_id', $producto_id)->first();
+        if (!$item_row) return response()->json(['error' => true, 'message' => 'Ese producto no está en la orden']);
+        if ($item_row->estado === 'entregado') return response()->json(['error' => true, 'message' => 'Producto entregado']);
+
+        if ($cantidad_cancelar > $item_row->cantidad) {
+            return response()->json(['error' => true, 'message' => 'No puedes cancelar más de lo que hay']);
+        }
+
+        $precio_producto = DB::table('productos')->where('id', $producto_id)->value('precio') ?? 0;
+        $monto_restar = (float)$precio_producto * $cantidad_cancelar;
+
+        $nueva_cant = $item_row->cantidad - $cantidad_cancelar;
+        if ($nueva_cant == 0) {
+            DB::table('orden_items')->where('id', $item_row->id)->delete();
+        } else {
+            DB::table('orden_items')->where('id', $item_row->id)->update(['cantidad' => $nueva_cant]);
+        }
+
+        $nuevo_total = max(0, (float)$orden->total - $monto_restar);
+        DB::table('ordenes')->where('id', $id)->update(['total' => $nuevo_total]);
+
+        DB::table('cancelaciones_items')->insert([
+            'orden_id' => $id, 'producto_id' => $producto_id,
+            'mesero_id' => $user->id, 'cantidad' => $cantidad_cancelar,
+            'motivo' => $motivo, 'comentarios' => $coment
+        ]);
+
+        return response()->json(['error' => false, 'message' => 'Producto cancelado correctamente', 'nuevo_total' => $nuevo_total]);
+    }
+
+    // POST /api/ordenes/{id}/cerrar-cuenta
+    public function cerrarCuenta(Request $request, $id)
+    {
+        $user = $request->user();
+        $orden = DB::table('ordenes')->where('id', $id)->first();
+        if (!$orden) return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
+
+        if (!$this->isAdmin($user) && $orden->mesero_id !== $user->id) {
+            return response()->json(['error' => true, 'message' => 'Sin permiso']);
+        }
+
+        DB::table('ordenes')->where('id', $id)->update(['estado' => 'por_pagar']);
+        return response()->json(['error' => false, 'message' => 'Cuenta cerrada y lista para cobrar']);
+    }
+
+    // POST /api/ordenes/{id}/completar
+    public function completar(Request $request, $id)
+    {
+        $orden = DB::table('ordenes')->where('id', $id)->first();
+        if (!$orden) return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
+
+        DB::table('ordenes')->where('id', $id)->update(['estado' => 'completada']);
+        $this->liberarMesa($orden->mesa);
+
+        return response()->json(['error' => false, 'message' => 'Orden completada y mesa liberada']);
+    }
+
+    // POST /api/ordenes/{id}/cobrar
+    public function cobrar(Request $request, $id)
+    {
+        $metodo_pago = $request->input('metodo_pago', 'efectivo');
+        $orden = DB::table('ordenes')->where('id', $id)->first();
+        if (!$orden) return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
+
+        $check_f = DB::table('facturacion')->where('orden_id', $id)->exists();
+        if ($check_f) {
+            DB::table('facturacion')->where('orden_id', $id)->update(['metodo_pago' => $metodo_pago]);
+        } else {
+            DB::table('facturacion')->insert(['orden_id' => $id, 'metodo_pago' => $metodo_pago]);
+        }
+
+        DB::table('ordenes')->where('id', $id)->update(['estado' => 'completada']);
+        $this->liberarMesa($orden->mesa);
+
+        return response()->json(['error' => false, 'message' => 'Orden cobrada exitosamente']);
+    }
+
+    // POST /api/ordenes/{id}/entregar-item
+    public function entregarItem(Request $request, $id)
+    {
+        $producto_id = $request->input('producto_id');
+        if (!$producto_id) return response()->json(['error' => true, 'message' => 'IDs requeridos']);
+
+        DB::table('orden_items')->where('orden_id', $id)->where('producto_id', $producto_id)->where('estado', 'listo')->update(['estado' => 'entregado']);
+
+        $pendientes = DB::table('orden_items')->where('orden_id', $id)->whereNotIn('estado', ['entregado', 'cancelado'])->count();
+        if ($pendientes === 0) {
+            DB::table('ordenes')->where('id', $id)->update(['estado' => 'entregado']);
+            return response()->json(['error' => false, 'message' => 'Producto entregado. Orden completa entregada.', 'orden_entregada' => true]);
+        }
+        return response()->json(['error' => false, 'message' => 'Producto marcado como entregado.', 'orden_entregada' => false]);
+    }
+
+    // POST /api/ordenes/{id}/entregar-todo
+    public function entregarTodo(Request $request, $id)
+    {
+        DB::table('orden_items')->where('orden_id', $id)->where('estado', 'listo')->update(['estado' => 'entregado']);
+        
+        $pendientes = DB::table('orden_items')->where('orden_id', $id)->whereNotIn('estado', ['entregado', 'cancelado'])->count();
+        if ($pendientes === 0) {
+            DB::table('ordenes')->where('id', $id)->update(['estado' => 'entregado']);
+        }
+        return response()->json(['error' => false, 'message' => 'Todos los productos listos fueron marcados como entregados.']);
+    }
+
+    // POST /api/ordenes/{id}/acusar-notificacion
+    public function acusarNotificacion(Request $request, $id)
+    {
+        $orden = DB::table('ordenes')->where('id', $id)->first();
+        if ($orden && strpos($orden->comentarios, '[AGOTADO]') !== false) {
+            $parts = explode('[AGOTADO]', $orden->comentarios);
+            $nuevo_comentario = trim($parts[0]);
+            DB::table('ordenes')->where('id', $id)->update(['comentarios' => $nuevo_comentario]);
+        }
+        return response()->json(['error' => false, 'message' => 'Notificación reconocida y limpiada.']);
+    }
+
+    // Helper method
+    private function liberarMesa($mesa_num) {
+        $m = DB::table('mesas')->where('numero', $mesa_num)->first();
+        if ($m) {
+            $check_res = DB::table('reservaciones')->where('mesa_id', $m->id)->where('estado', 'pendiente')->whereDate('fecha', Carbon::today())->exists();
+            $nuevo_estado = $check_res ? 'reservada' : 'libre';
+            DB::table('mesas')->where('id', $m->id)->update(['estado' => $nuevo_estado]);
+
+            DB::table('reservaciones')->where('mesa_id', $m->id)->where('estado', 'completada')
+                ->whereDate('fecha', Carbon::today())->whereNull('hora_salida')
+                ->update(['hora_salida' => Carbon::now()]);
+        }
+    }
+}

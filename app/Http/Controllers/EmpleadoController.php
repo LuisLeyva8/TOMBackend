@@ -45,9 +45,8 @@ class EmpleadoController extends Controller
                 DB::raw('COALESCE(c.nombre, "Sin categoría") as categoria_nombre'),
                 'u.estado',
                 'u.ultimo_login',
-                'u.ultimo_logout',
-                DB::raw('0 as total_logins'), // Se calculará abajo
-                DB::raw('0 as intentos_fallidos') // Se calculará abajo
+                DB::raw('0 as total_logins'), 
+                DB::raw('0 as intentos_fallidos') 
             )
                 ->orderBy('u.nombre')
                 ->get();
@@ -55,8 +54,8 @@ class EmpleadoController extends Controller
             // Calcular stats de login por usuario
             $loginStats = DB::table('login_logs')
                 ->select('usuario_id',
-                DB::raw('SUM(CASE WHEN estado = "exitoso" THEN 1 ELSE 0 END) as total_logins'),
-                DB::raw('SUM(CASE WHEN estado = "fallido" THEN 1 ELSE 0 END) as intentos_fallidos')
+                DB::raw('SUM(CASE WHEN estado = "success" THEN 1 ELSE 0 END) as total_logins'),
+                DB::raw('SUM(CASE WHEN estado = "failed" THEN 1 ELSE 0 END) as intentos_fallidos')
             )
                 ->groupBy('usuario_id')
                 ->get()
@@ -74,7 +73,7 @@ class EmpleadoController extends Controller
                 ->leftJoin('categorias as c', 'u.categoria_id', '=', 'c.id')
                 ->select(
                 'l.id',
-                'l.created_at as fecha',
+                'l.fecha',
                 'l.ip',
                 'l.estado',
                 'u.usuario',
@@ -82,7 +81,7 @@ class EmpleadoController extends Controller
                 'u.categoria_id',
                 DB::raw('COALESCE(c.nombre, "Sin categoría") as categoria_nombre')
             )
-                ->orderBy('l.created_at', 'desc')
+                ->orderBy('l.fecha', 'desc')
                 ->limit(100)
                 ->get();
 
@@ -122,8 +121,6 @@ class EmpleadoController extends Controller
                 'categoria_id' => $request->categoria_id,
                 'password' => Hash::make($request->password),
                 'estado' => 'activo',
-                'created_at' => now(),
-                'updated_at' => now(),
             ]);
 
             return response()->json([
@@ -160,7 +157,6 @@ class EmpleadoController extends Controller
                 'telefono' => $request->telefono,
                 'categoria_id' => $request->categoria_id,
                 'estado' => $request->input('estado', 'activo'),
-                'updated_at' => now(),
             ];
 
             if ($request->filled('password')) {
@@ -186,7 +182,6 @@ class EmpleadoController extends Controller
             // Soft delete: marcar como inactivo
             DB::table('usuarios')->where('id', $id)->update([
                 'estado' => 'inactivo',
-                'updated_at' => now(),
             ]);
 
             return response()->json(['error' => false, 'message' => 'Empleado eliminado correctamente.']);

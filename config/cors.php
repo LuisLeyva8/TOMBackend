@@ -32,5 +32,5 @@ return [
      | Angular usa: { headers: { Authorization: "Bearer <token>" } }
      | No necesita credentials con sesión de cookie
      */
-    'supports_credentials' => false,
+    'supports_credentials' => true,
 ];
