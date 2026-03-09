@@ -76,6 +76,32 @@ services:
     networks:
       - pos_network
 
+  # ─── Túnel Cloudflare para Backend ───────────────────────────────────────
+  tunnel-backend:
+    image: cloudflare/cloudflared:latest
+    container_name: pos_tunnel_backend
+    restart: unless-stopped
+    command: tunnel run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_BACKEND_TOKEN}
+    depends_on:
+      - backend
+    networks:
+      - pos_network
+
+  # ─── Túnel Cloudflare para IA ────────────────────────────────────────────
+  tunnel-ai:
+    image: cloudflare/cloudflared:latest
+    container_name: pos_tunnel_ai
+    restart: unless-stopped
+    command: tunnel run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_AI_TOKEN}
+    depends_on:
+      - ai-service
+    networks:
+      - pos_network
+
 networks:
   pos_network:
     driver: bridge

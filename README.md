@@ -1,296 +1,104 @@
-# ServiCore — Migración PHP → Laravel
+# ServiCore-Laravel | Backend & IA Infrastructure
 
-Guía completa de instalación, configuración y pruebas del nuevo backend Laravel.
+Este repositorio contiene el núcleo lógico de la plataforma ¡TomaPedidos!, incluyendo el motor de base de datos, la API RESTful y el microservicio de Inteligencia Artificial.
 
----
+## 🏗️ Arquitectura Técnica
 
-## 📋 Estructura generada
+### 1. Backend (Laravel 11)
+*   **Lenguaje:** PHP 8.2+
+*   **Framework:** Laravel 11
+*   **Autenticación:** JWT (JSON Web Tokens) personalizada con soporte para sesiones persistentes y revalidación administrativa.
+*   **Responsabilidades:** Gestión de inventarios, procesamiento de órdenes, lógica de facturación electrónica y comunicación con el frontend.
 
-```
-Migracion/
-├── app/
-│   ├── Http/Controllers/
-│   │   ├── AuthController.php         ← login_angular.php + logout.php
-│   │   ├── DashboardController.php    ← get_dashboard_stats.php
-│   │   ├── OrdenController.php        ← get_ordenes.php + mesero.php
-│   │   ├── ProductoController.php     ← productos.php
-│   │   ├── ReporteController.php      ← generar_reporte.php
-│   │   ├── EmpleadoController.php     ← empleados.php
-│   │   ├── MesaController.php         ← mesas.php
-│   │   ├── ReservacionController.php  ← reservaciones.php
-│   │   ├── CocinaController.php       ← cocina.php
-│   │   ├── CajaController.php         ← cajero.php + facturacion + qr
-│   │   └── InventarioController.php   ← inventario.php
-│   └── Models/
-│       ├── Usuario.php, Categoria.php, Orden.php, OrdenItem.php
-│       ├── Producto.php, Mesa.php, Reservacion.php
-│       ├── LoginLog.php
-├── database/
-│   ├── migrations/                    ← 4 archivos de migración
-│   └── seeders/                       ← Roles + Usuarios iniciales
-└── routes/
-    └── api.php                        ← TODOS los endpoints Laravel
-```
+### 2. Base de Datos (MariaDB 10.11)
+*   **Motor:** MariaDB administrado vía Docker.
+*   **Puerto de acceso local:** `3317` (mapeado desde el 3306 interno).
+*   **Esquema:** Basado en un diseño relacional optimizado para restaurantes con 25 tablas core (Usuarios, Mesas, Órdenes, Facturación, Inventarios, etc.).
+
+### 3. IA Service (Microservicio Python)
+*   **Framework:** FastAPI.
+*   **Ubicación:** `./ai-service`.
+*   **Tecnologías:** LangChain, OpenAI/Gemini (dependiendo de configuración).
+*   **Túnel:** Utiliza `Cloudflared` para exposición segura de la API de IA.
 
 ---
 
-## 🚀 Instalación (en tu proyecto Laravel existente)
+## 🚀 Despliegue con Docker (Recomendado)
 
-### 1. Copiar archivos al proyecto Laravel
-
-Copia el contenido de esta carpeta a tu proyecto Laravel:
-```bash
-# Desde C:\Users\...\Migracion\ copiar a tu proyecto Laravel
-cp app/ <tu-laravel>/app/
-cp database/ <tu-laravel>/database/
-cp routes/api.php <tu-laravel>/routes/api.php
-```
-
-### 2. Instalar Laravel Sanctum (autenticación por token)
+El sistema está orquestado para levantarse completamente con un solo comando:
 
 ```bash
-composer require laravel/sanctum
-php artisan vendor:publish --provider="Laravel\Sanctum\SanctumServiceProvider"
+docker compose up -d --build
 ```
 
-### 3. Configurar `.env`
+### Servicios incluidos:
+*   **pos_backend_laravel:** Servidor web en `http://localhost:8000`.
+*   **pos_db_laravel:** Servidor MariaDB.
+*   **pos_ia_laravel:** Microservicio de IA en `http://localhost:8001`.
+*   **pos_tunnel_backend / pos_tunnel_ai:** Puentes de comunicación segura vía Cloudflare.
 
-```env
-APP_NAME=ServiCore
-APP_URL=http://localhost:8000
+---
 
-DB_CONNECTION=mysql
-DB_HOST=127.0.0.1
-DB_PORT=3306
-DB_DATABASE=servicore
-DB_USERNAME=root
-DB_PASSWORD=tu_password
+## 🌐 Túneles Cloudflare
+
+El sistema incluye soporte nativo para **Cloudflare Tunnels**, permitiendo exponer la API y el servicio de IA a internet de forma segura sin abrir puertos en el router.
+
+### Configuración de Túneles
+1.  En la raíz de `ServiCore-Laravel/`, asegúrate de tener tu archivo `.env`.
+2.  Agrega los tokens proporcionados por tu panel de Cloudflare (Zero Trust):
+    ```env
+    TUNNEL_BACKEND_TOKEN=tu_token_aqui
+    TUNNEL_AI_TOKEN=tu_token_aqui
+    ```
+3.  Reinicia los servicios: `docker compose up -d`.
+
+### Cómo obtener las URLs
+Si configuraste los túneles en el panel de Cloudflare, las URLs serán las que definiste (ej: `api.tu-restaurante.com`). 
+
+Para verificar que los túneles se han conectado correctamente, revisa los logs de los contenedores de túnel:
+```bash
+# Para el túnel del Backend
+docker logs pos_tunnel_backend
+
+# Para el túnel de la IA
+docker logs pos_tunnel_ai
 ```
+Si el log muestra `Connected`, el servicio ya es accesible desde el exterior.
 
-### 4. Ejecutar migraciones y seeders
+---
+
+## 🧠 Microservicio de IA (Python)
+
+El microservicio de IA se encuentra en `./ai-service`. Funciona de forma independiente pero está integrado en la red de Docker.
+
+
+---
+
+## 🗄️ Gestión de la Base de Datos
+
+### Migraciones Core
+El proyecto utiliza migraciones de Laravel para mantener la integridad del esquema SQL. Si instalas el proyecto por primera vez, ejecuta:
 
 ```bash
-php artisan migrate
-php artisan db:seed
+docker exec pos_backend_laravel php artisan migrate
 ```
 
-### 5. Iniciar el servidor Laravel
-
-```bash
-php artisan serve
-```
-
-El nuevo backend estará disponible en: `http://localhost:8000/api/`
+### Tablas Críticas
+*   **facturacion:** Almacena datos CFDI y tokens de acceso público.
+*   **inventario:** Control de stock y maestros de productos.
+*   **usuarios:** Roles (Admin, Mesero, Cajero, Cocinero) y logs de limpieza de historial.
 
 ---
 
-## 🔄 Integración con Angular (sin modificar Angular)
+## 🔐 Seguridad y API
 
-Configura el proxy del frontend Angular en `proxy.conf.json`:
-
-```json
-{
-  "/api": {
-    "target": "http://localhost:8000",
-    "secure": false,
-    "changeOrigin": true
-  }
-}
-```
-
-O actualiza el `environment.ts` del Angular para apuntar a la nueva URL:
-
-```typescript
-// environment.ts — Solo cambias la base URL, NO las rutas individuales
-export const environment = {
-  apiUrl: 'http://localhost:8000',
-  // Resto igual...
-};
-```
-
-> **Nota:** Las rutas Laravel usan rutas RESTful modernas. Si Angular sigue apuntando a `/api/*.php`, añade alias de compatibilidad en el archivo `routes/api.php` (ver sección abajo).
-
-### Alias de compatibilidad PHP → Laravel
-
-Para una transición sin romper nada, puedes añadir estas rutas alias:
-
-```php
-// En routes/api.php - rutas de compatibilidad con nombres PHP
-Route::get('/get_dashboard_stats.php', [DashboardController::class, 'stats']);
-Route::get('/get_ordenes.php',         [OrdenController::class, 'index']);
-Route::get('/generar_reporte.php',     [ReporteController::class, 'generar']);
-// etc...
-```
+*   **Rutas Protegidas:** La mayoría de las rutas `/api/` requieren un token Bearer JWT.
+*   **Excepción de Facturación:** La ruta `api/caja/facturacion?token=...` permite acceso público sin JWT mediante validación de token hexadecimal único, permitiendo la consulta de facturas externas.
 
 ---
 
-## 👥 Usuarios Iniciales (FASE 4)
+## 🛠️ Comandos de Mantenimiento
 
-| Usuario    | Rol           | Contraseña | categoria_id |
-|------------|---------------|------------|--------------|
-| `admin`    | Administrador | `password` | 1            |
-| `mesero1`  | Mesero        | `password` | 2            |
-| `cocinero1`| Cocinero      | `password` | 3            |
-| `cajero1`  | Cajero        | `password` | 4            |
-
-> ⚠️ **Cambia todas las contraseñas antes de ir a producción.**
-
----
-
-## 🧪 Pruebas Postman por módulo
-
-### MÓDULO 1 — Dashboard
-
-```
-GET http://localhost:8000/api/dashboard/stats?filtro=today
-Authorization: Bearer <token>
-```
-
-**Respuesta esperada:**
-```json
-{
-  "error": false,
-  "ordenes_pendientes": [],
-  "mesas": { "total_mesas": 10, "mesas_ocupadas": 3, "porcentaje_ocupacion": 30 },
-  "ventas": { "total_ventas": 1500.00, "total_ordenes": 25 },
-  "timestamp": "2025-03-08 12:00:00"
-}
-```
-
----
-
-### MÓDULO 2 — Login / Autenticación
-
-```
-POST http://localhost:8000/api/login
-Content-Type: application/x-www-form-urlencoded
-Body: usuario=admin&password=password
-```
-
-**Respuesta esperada:**
-```json
-{
-  "success": true,
-  "usuario": "admin",
-  "categoria_id": 1,
-  "token": "1|abc123..."
-}
-```
-
----
-
-### MÓDULO 3 — Ventas / Órdenes
-
-```
-GET http://localhost:8000/api/ordenes?fecha=2025-03-08&estado=pendiente
-Authorization: Bearer <token>
-```
-
-**Crear orden:**
-```
-POST http://localhost:8000/api/ordenes
-Authorization: Bearer <token>
-Content-Type: application/json
-Body:
-{
-  "mesa": "1",
-  "comentarios": "Sin sal",
-  "items": [
-    { "producto_id": 1, "cantidad": 2 }
-  ]
-}
-```
-
----
-
-### MÓDULO 4 — Reportes
-
-```
-GET http://localhost:8000/api/reportes?tipo=todos&desde=2025-01-01&hasta=2025-01-31
-Authorization: Bearer <token>
-```
-
----
-
-### MÓDULO 5 — Empleados / Usuarios
-
-```
-GET  http://localhost:8000/api/empleados
-POST http://localhost:8000/api/empleados
-Body: { "usuario":"nuevo","nombre":"Nombre","password":"pass","categoria_id":2 }
-```
-
----
-
-### MÓDULO 6 — Cocina
-
-```
-GET  http://localhost:8000/api/cocina
-POST http://localhost:8000/api/cocina/estado
-Body: { "orden_id": 5, "estado": "preparando" }
-```
-
----
-
-### MÓDULO 7 — Caja
-
-```
-GET  http://localhost:8000/api/caja
-POST http://localhost:8000/api/caja/abrir
-Body: { "monto_inicial": 500 }
-POST http://localhost:8000/api/caja/corte
-Body: { "tipo": "x", "fecha": "2025-03-08", "orden_inicio": 0 }
-```
-
----
-
-### MÓDULO 8 — Mesas
-
-```
-GET  http://localhost:8000/api/mesas
-POST http://localhost:8000/api/mesas
-Body: { "numero": 15, "capacidad": 4 }
-```
-
----
-
-### MÓDULO 9 — Inventario
-
-```
-GET   http://localhost:8000/api/inventario?buscar=harina
-POST  http://localhost:8000/api/inventario
-PUT   http://localhost:8000/api/inventario/{id}
-PATCH http://localhost:8000/api/inventario/movimiento
-Body: { "inventario_id":1, "tipo_movimiento":"entrada", "cantidad":5, "motivo":"Compra" }
-```
-
----
-
-## 📚 Mapa de equivalencias PHP → Laravel
-
-| Endpoint PHP original           | Nuevo endpoint Laravel         | Método |
-|---------------------------------|--------------------------------|--------|
-| /api/login_angular.php          | /api/login                     | POST   |
-| /logout.php                     | /api/logout                    | GET    |
-| /api/get_dashboard_stats.php    | /api/dashboard/stats           | GET    |
-| /api/get_ordenes.php            | /api/ordenes                   | GET    |
-| /api/mesero.php?action=get_mesas| /api/mesero/mesas              | GET    |
-| /api/mesero.php?action=crear_orden | /api/ordenes                | POST   |
-| /api/generar_reporte.php        | /api/reportes                  | GET    |
-| /api/empleados.php?action=all   | /api/empleados                 | GET    |
-| /api/mesas.php                  | /api/mesas                     | GET    |
-| /api/reservaciones.php          | /api/reservaciones             | GET    |
-| /api/cocina.php?action=get_data | /api/cocina                    | GET    |
-| /api/cajero.php?action=get_data | /api/caja                      | GET    |
-| /api/inventario.php             | /api/inventario                | GET    |
-| /api/productos.php              | /api/productos                 | GET    |
-
----
-
-## ✅ Reglas de compatibilidad mantenidas
-
-1. ✅ **No se modifica Angular** — Solo cambia la URL base del API
-2. ✅ **Misma estructura JSON** — Todos los campos de interfaces Angular respetados
-3. ✅ **Autenticación JWT** — Sanctum emite tokens compatibles con el interceptor Angular
-4. ✅ **Contraseñas hasheadas** — `Hash::make()` en todos los usuarios
-5. ✅ **Estados idénticos** — `error: true/false`, `success: true/false` según módulo
+*   **Limpiar Cache:** `docker exec pos_backend_laravel php artisan cache:clear`
+*   **Verificar Tablas:** `docker exec pos_backend_laravel php artisan list_tables.php` (vía script de utilidad).
+*   **Reiniciar IA:** `docker compose restart ai-service`
