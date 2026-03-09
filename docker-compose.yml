@@ -28,7 +28,7 @@ services:
       DB_PORT: 3306
       DB_DATABASE: pos_restaurante
       DB_USERNAME: pos_user
-      DB_PASSWORD: pos2024.
+      DB_PASSWORD: pos2024
     depends_on:
       db:
         condition: service_healthy
@@ -44,7 +44,7 @@ services:
       MYSQL_ROOT_PASSWORD: root1234
       MYSQL_DATABASE: pos_restaurante
       MYSQL_USER: pos_user
-      MYSQL_PASSWORD: pos2024.
+      MYSQL_PASSWORD: pos2024
     ports:
       - "3317:3306"
     volumes:
@@ -73,32 +73,6 @@ services:
       - "8001:8001"
     env_file:
       - ./ai-service/.env
-    networks:
-      - pos_network
-
-  # ─── Túnel Cloudflare para Backend ───────────────────────────────────────
-  tunnel-backend:
-    image: cloudflare/cloudflared:latest
-    container_name: pos_tunnel_backend
-    restart: unless-stopped
-    command: tunnel run
-    environment:
-      TUNNEL_TOKEN: ${TUNNEL_BACKEND_TOKEN}
-    depends_on:
-      - backend
-    networks:
-      - pos_network
-
-  # ─── Túnel Cloudflare para IA ────────────────────────────────────────────
-  tunnel-ai:
-    image: cloudflare/cloudflared:latest
-    container_name: pos_tunnel_ai
-    restart: unless-stopped
-    command: tunnel run
-    environment:
-      TUNNEL_TOKEN: ${TUNNEL_AI_TOKEN}
-    depends_on:
-      - ai-service
     networks:
       - pos_network
 

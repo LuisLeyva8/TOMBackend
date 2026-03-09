@@ -56,6 +56,7 @@ Si necesitas exponer el backend a internet:
 1. Ejecuta el túnel:
    ```bash
    cloudflared tunnel --url http://localhost:8000
+   cloudflared tunnel --url http://localhost:8001
    ```
 2. Toma la URL generada (ej. `https://xxxx.trycloudflare.com`).
 3. Actualiza en el **Frontend Angular (environment.ts)** la variable `apiUrl` con esta nueva URL.
@@ -80,5 +81,10 @@ Este proyecto incluye un `docker-compose.yml` que levanta el Backend, la Base de
 
 ```bash
 docker compose up -d
+
+
+docker exec pos_backend_laravel php artisan migrate
+docker compose exec backend php artisan migrate
+                  
 ```
 Nota: Requiere que tengas Docker y Docker Compose instalados.
