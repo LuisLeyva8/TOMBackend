@@ -13,6 +13,7 @@ use App\Http\Controllers\CocinaController;
 use App\Http\Controllers\CajaController;
 use App\Http\Controllers\InventarioController;
 use App\Http\Controllers\RendimientoController;
+use App\Http\Controllers\ConfiguracionController;
 
 /* |============================================================================= | ServiCore — routes/api.php | | Equivalencias exactas: |   POST /api/login              ← /api/login_angular.php |   GET  /api/logout             ← /logout.php |   GET  /api/dashboard/stats    ← /api/get_dashboard_stats.php |   GET  /api/ordenes            ← /api/get_ordenes.php |   GET  /api/mesero/mesas       ← /api/mesero.php?action=get_mesas |   GET  /api/mesero/productos   ← /api/mesero.php?action=get_productos |   ... |============================================================================= */
 
@@ -41,6 +42,9 @@ Route::middleware('jwt')->group(function () {
             Route::get('/mis-ordenes', [OrdenController::class, 'getMisOrdenes']);
             Route::get('/activas', [OrdenController::class, 'activas']);
             Route::post('/limpiar-historial', [OrdenController::class, 'limpiarHistorial']);
+            Route::get('/mesas/disponibles', [MesaController::class, 'getDisponibles']);
+            Route::post('/abrir-mesa', [MesaController::class, 'abrirMesa']);
+            Route::post('/cambiar-mesa', [MesaController::class, 'cambiarMesa']);
         }
     );
 
@@ -113,6 +117,12 @@ Route::middleware('jwt')->group(function () {
     Route::post('/caja/facturacion', [CajaController::class, 'guardarFacturacion']);
     Route::post('/caja/toggle-qr', [CajaController::class, 'toggleQR']);
     Route::post('/caja/revalidar-admin', [CajaController::class, 'revalidarAdmin']);
+
+    // ── Configuracion ────────────────────────────────────────────────────────
+    Route::get('/negocio', [ConfiguracionController::class, 'getNegocio']);
+    Route::post('/negocio', [ConfiguracionController::class, 'updateNegocio']);
+    Route::get('/perfil', [ConfiguracionController::class, 'getPerfil']);
+    Route::post('/perfil', [ConfiguracionController::class, 'updatePerfil']);
 
     // ── Inventario ────────────────────────────────────────────────────────────
     Route::get('/inventario', [InventarioController::class, 'index']);

@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class Producto extends Model
 {
     protected $table = 'productos';
+    public $timestamps = false;
 
     protected $fillable = ['nombre', 'descripcion', 'precio', 'categoria', 'imagen_path', 'habilitado'];
 
@@ -14,6 +15,6 @@ class Producto extends Model
 
     public function ordenItems()
     {
-        return $this->hasMany(OrdenItem::class , 'producto_id');
+        return $this->hasMany(OrdenItem::class, 'producto_id');
     }
 }
