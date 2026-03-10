@@ -118,20 +118,46 @@ class OrdenController extends Controller
     public function getMesas(Request $request)
     {
         $user = $request->user();
+        $negocio = DB::table('negocio')->first();
+        $tipo_asignacion = $negocio->tipo_asignacion_mesas ?? 'estatica';
 
-        $mesasQuery = DB::table('mesas')->orderBy('numero', 'asc');
+        $todasLasMesas = DB::table('mesas')->orderBy('numero', 'asc')->get();
 
-        // Si es mesero, solo mostrar sus mesas asignadas
+        // Si es mesero, filtrar según el tipo de asignación
+        $mesasFiltradas = $todasLasMesas;
         if (!$this->isAdmin($user) && !$this->isCaja($user)) {
-            $mesasQuery->where('mesero_id', $user->id);
+            // En ambos casos (dinámica o estática), el mesero solo ve sus mesas asignadas en el salón principal.
+            // Para las dinámicas, solo se mostrarán las que el mesero "abrió".
+            $mesasFiltradas = $todasLasMesas->filter(function ($m) use ($user) {
+                return $m->mesero_id == $user->id;
+            });
         }
 
-        $mesas = $mesasQuery->get()->map(function ($m) {
-            $m->numero = (string) $m->numero;
-            $m->id = (int) $m->id;
-            $m->capacidad = (int) ($m->capacidad ?? 4);
-            return (array) $m;
-        })->toArray();
+        // Agrupación de mesas unidas (Solo mostrar padres, concatenar números de hijas)
+        $mesasFinales = [];
+        $mesasHijas = $todasLasMesas->whereNotNull('mesa_padre_id')->groupBy('mesa_padre_id');
+
+        foreach ($mesasFiltradas as $m) {
+            // Si es una mesa hija, no la mostramos como tarjeta principal
+            if ($m->mesa_padre_id !== null) {
+                continue;
+            }
+
+            $mArray = (array) $m;
+            $mArray['numeroOriginal'] = (string) $m->numero;
+            $mArray['capacidad'] = (int) ($m->capacidad ?? 4);
+
+            // Si tiene hijas, combinamos la info
+            if (isset($mesasHijas[$m->id])) {
+                foreach ($mesasHijas[$m->id] as $hija) {
+                    $mArray['numero'] .= ', ' . $hija->numero;
+                    $mArray['capacidad'] += (int) ($hija->capacidad ?? 4);
+                }
+            }
+
+            $mArray['numero'] = (string) $mArray['numero'];
+            $mesasFinales[] = $mArray;
+        }
 
         $ord_res = DB::table('ordenes as o')
             ->select('o.mesa', 'o.id as orden_id', 'o.estado', 'o.total', 'o.fecha', 'o.comentarios')
@@ -162,8 +188,9 @@ class OrdenController extends Controller
             ->pluck('hora', 'mesa_id')
             ->toArray();
 
-        foreach ($mesas as $key => $m) {
-            $m['orden_activa'] = $ordenes_activas[$m['numero']] ?? null;
+        foreach ($mesasFinales as $key => $m) {
+            // Para buscar la orden, usamos el numeroOriginal (el del padre)
+            $m['orden_activa'] = $ordenes_activas[$m['numeroOriginal']] ?? null;
 
             if ($m['estado'] === 'libre' && isset($res_hoy[$m['id']])) {
                 $check_time = Carbon::parse($res_hoy[$m['id']]);
@@ -172,10 +199,14 @@ class OrdenController extends Controller
                     $m['proxima_reserva'] = substr($res_hoy[$m['id']], 0, 5);
                 }
             }
-            $mesas[$key] = $m;
+            $mesasFinales[$key] = $m;
         }
 
-        return response()->json(['error' => false, 'mesas' => $mesas]);
+        return response()->json([
+            'error' => false,
+            'mesas' => $mesasFinales,
+            'tipo_asignacion' => $tipo_asignacion
+        ]);
     }
 
     // GET /api/mesero/productos
@@ -601,7 +632,27 @@ class OrdenController extends Controller
         if ($m) {
             $check_res = DB::table('reservaciones')->where('mesa_id', $m->id)->where('estado', 'pendiente')->whereDate('fecha', Carbon::today())->exists();
             $nuevo_estado = $check_res ? 'reservada' : 'libre';
-            DB::table('mesas')->where('id', $m->id)->update(['estado' => $nuevo_estado]);
+
+            $negocio = DB::table('negocio')->first();
+            $esDinamica = $negocio && isset($negocio->tipo_asignacion_mesas) && $negocio->tipo_asignacion_mesas === 'dinamica';
+
+            $updateData = ['estado' => $nuevo_estado];
+
+            if ($esDinamica) {
+                $updateData['mesero_id'] = null;
+                $updateData['mesa_padre_id'] = null;
+
+                // Liberar también las mesas "hijas" vinculadas a esta (si las hay)
+                DB::table('mesas')
+                    ->where('mesa_padre_id', $m->id)
+                    ->update([
+                        'estado' => 'libre',
+                        'mesero_id' => null,
+                        'mesa_padre_id' => null
+                    ]);
+            }
+
+            DB::table('mesas')->where('id', $m->id)->update($updateData);
 
             DB::table('reservaciones')->where('mesa_id', $m->id)->where('estado', 'completada')
                 ->whereDate('fecha', Carbon::today())->whereNull('hora_salida')

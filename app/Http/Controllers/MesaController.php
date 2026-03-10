@@ -4,6 +4,9 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Models\Mesa;
+use App\Models\Orden;
+use Carbon\Carbon;
 
 /**
  * MesaController
@@ -108,9 +111,39 @@ class MesaController extends Controller
         $request->validate(['estado' => 'required|string|in:libre,ocupada,reservada,mantenimiento']);
 
         try {
-            DB::table('mesas')->where('id', $id)->update(['estado' => $request->estado]);
+            DB::beginTransaction();
+
+            $updateData = ['estado' => $request->estado];
+
+            if ($request->estado === 'libre') {
+                $updateData['mesero_id'] = null;
+                $updateData['mesa_padre_id'] = null;
+
+                // 1. Obtener info de la mesa para saber su número
+                $mesa = DB::table('mesas')->where('id', $id)->first();
+
+                if ($mesa) {
+                    // 2. Liberar mesas que tengan a esta como padre
+                    DB::table('mesas')->where('mesa_padre_id', $id)->update([
+                        'estado' => 'libre',
+                        'mesero_id' => null,
+                        'mesa_padre_id' => null
+                    ]);
+
+                    // 3. Cancelar órdenes activas de esta mesa
+                    DB::table('ordenes')
+                        ->where('mesa', (string) $mesa->numero)
+                        ->whereIn('estado', ['pendiente', 'preparacion', 'preparando', 'listo', 'entregado'])
+                        ->update(['estado' => 'cancelada']);
+                }
+            }
+
+            DB::table('mesas')->where('id', $id)->update($updateData);
+
+            DB::commit();
             return response()->json(['error' => false, 'message' => 'Estado de mesa actualizado.']);
         } catch (\Throwable $e) {
+            DB::rollBack();
             return response()->json(['error' => true, 'message' => $e->getMessage()], 500);
         }
     }
@@ -184,6 +217,174 @@ class MesaController extends Controller
         } catch (\Throwable $e) {
             DB::rollBack();
             return response()->json(['error' => true, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * GET /api/mesas/disponibles
+     * (Retorna solo las mesas libres para el flujo dinámico)
+     */
+    public function getDisponibles()
+    {
+        try {
+            $mesas = DB::table('mesas')->where('estado', 'libre')->orderBy('numero')->get();
+            return response()->json(['error' => false, 'mesas' => $mesas]);
+        } catch (\Throwable $e) {
+            return response()->json(['error' => true, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * POST /api/mesero/abrir-mesa
+     * (Asignación dinámica de mesas para meseros)
+     */
+    public function abrirMesa(Request $request)
+    {
+        $request->validate([
+            'mesa_ids' => 'required|array',
+            'mesa_ids.*' => 'integer|exists:mesas,id',
+            'personas' => 'required|integer|min:1'
+        ]);
+
+        try {
+            DB::beginTransaction();
+            $mesero_id = $request->user()->id;
+            $mesa_ids = $request->mesa_ids;
+            $primary_mesa_id = $mesa_ids[0];
+            $personas = $request->personas;
+
+            $mesas = DB::table('mesas')->whereIn('id', $mesa_ids)->lockForUpdate()->get();
+
+            if ($mesas->count() !== count($mesa_ids)) {
+                throw new \Exception("Algunas mesas no existen.");
+            }
+
+            foreach ($mesas as $mesa) {
+                if ($mesa->estado !== 'libre') {
+                    throw new \Exception("La mesa {$mesa->numero} ya no está disponible.");
+                }
+            }
+
+            $primary_mesa = $mesas->firstWhere('id', $primary_mesa_id);
+
+            // Marcar todas como ocupadas y asignadas al mesero
+            DB::table('mesas')->whereIn('id', $mesa_ids)->update([
+                'estado' => 'ocupada',
+                'mesero_id' => $mesero_id
+            ]);
+
+            // Si hay más de una, unirlas
+            if (count($mesa_ids) > 1) {
+                // array_slice excluye la principal
+                DB::table('mesas')->whereIn('id', array_slice($mesa_ids, 1))->update([
+                    'mesa_padre_id' => $primary_mesa_id
+                ]);
+            }
+
+            // Crear una orden inicial vacía para registrar las personas y la fecha.
+            $orden_id = DB::table('ordenes')->insertGetId([
+                'mesero_id' => $mesero_id,
+                'mesa' => (string) $primary_mesa->numero,
+                'mesa_id' => $primary_mesa->id,
+                'personas' => $personas,
+                'estado' => 'pendiente',
+                'total' => 0,
+                // El timestamp fecha se llena automático si BD lo permite, pero mejor explícito
+                'fecha' => now()
+            ]);
+
+            DB::commit();
+            return response()->json([
+                'error' => false,
+                'message' => 'Mesa(s) asignada(s) correctamente.',
+                'orden_id' => $orden_id
+            ]);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            return response()->json(['error' => true, 'message' => $e->getMessage()], 400);
+        }
+    }
+
+    /**
+     * POST /api/mesero/cambiar-mesa
+     * Mueve una orden de una mesa (o grupo de mesas) a otra.
+     */
+    public function cambiarMesa(Request $request)
+    {
+        $request->validate([
+            'mesa_actual_id' => 'required|integer|exists:mesas,id',
+            'nueva_mesa_id' => 'nullable|integer|exists:mesas,id',
+            'nuevas_mesas_ids' => 'nullable|array',
+            'nuevas_mesas_ids.*' => 'integer|exists:mesas,id',
+        ]);
+
+        try {
+            DB::beginTransaction();
+
+            $mesa_actual = DB::table('mesas')->where('id', $request->mesa_actual_id)->lockForUpdate()->first();
+
+            $nuevas_mesas_ids = $request->nuevas_mesas_ids;
+            if (!$nuevas_mesas_ids && $request->nueva_mesa_id) {
+                $nuevas_mesas_ids = [$request->nueva_mesa_id];
+            }
+
+            if (empty($nuevas_mesas_ids)) {
+                throw new \Exception("Debe especificar al menos una mesa de destino.");
+            }
+
+            $primary_nueva_mesa_id = $nuevas_mesas_ids[0];
+
+            $nuevas_mesas = DB::table('mesas')->whereIn('id', $nuevas_mesas_ids)->lockForUpdate()->get();
+
+            foreach ($nuevas_mesas as $NM) {
+                if ($NM->estado !== 'libre') {
+                    throw new \Exception("La mesa destino {$NM->numero} no está libre.");
+                }
+            }
+
+            // 1. Encontrar orden activa en la mesa actual
+            $orden = DB::table('ordenes')
+                ->where('mesa', (string) $mesa_actual->numero)
+                ->whereIn('estado', ['pendiente', 'preparacion', 'preparando', 'listo', 'entregado', 'por_pagar'])
+                ->first();
+
+            $primary_nueva_mesa = $nuevas_mesas->firstWhere('id', $primary_nueva_mesa_id);
+
+            if ($orden) {
+                DB::table('ordenes')->where('id', $orden->id)->update([
+                    'mesa' => (string) $primary_nueva_mesa->numero,
+                    'mesa_id' => $primary_nueva_mesa->id
+                ]);
+            }
+
+            // 2. Liberar mesa(s) actual(es) (la principal y las hijas)
+            DB::table('mesas')
+                ->where('id', $mesa_actual->id)
+                ->orWhere('mesa_padre_id', $mesa_actual->id)
+                ->update([
+                    'estado' => 'libre',
+                    'mesero_id' => null,
+                    'mesa_padre_id' => null
+                ]);
+
+            // 3. Ocupar nueva(s) mesa(s)
+            DB::table('mesas')->whereIn('id', $nuevas_mesas_ids)->update([
+                'estado' => 'ocupada',
+                'mesero_id' => $mesa_actual->mesero_id
+            ]);
+
+            // Unir si son varias
+            if (count($nuevas_mesas_ids) > 1) {
+                DB::table('mesas')->whereIn('id', array_slice($nuevas_mesas_ids, 1))->update([
+                    'mesa_padre_id' => $primary_nueva_mesa_id
+                ]);
+            }
+
+            DB::commit();
+            return response()->json(['error' => false, 'message' => 'Cambio de mesa realizado con éxito.']);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            return response()->json(['error' => true, 'message' => $e->getMessage()], 400);
         }
     }
 }
