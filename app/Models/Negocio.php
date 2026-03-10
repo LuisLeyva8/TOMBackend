@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class Negocio extends Model
 {
     protected $table = 'negocio';
+    public $timestamps = true;
 
     protected $fillable = [
         'nombre',
