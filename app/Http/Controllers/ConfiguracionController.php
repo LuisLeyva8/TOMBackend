@@ -52,6 +52,12 @@ class ConfiguracionController extends Controller
         $old_tipo = $negocio->tipo_asignacion_mesas;
         $data = $request->all();
 
+        // Si se envió logo pero es una URL completa (del frontend), limpiarla a ruta relativa
+        if (isset($data['logo']) && str_contains($data['logo'], '/storage/')) {
+            $parts = explode('/storage/', $data['logo']);
+            $data['logo'] = '/storage/' . $parts[1];
+        }
+
         // Manejo de logo si es Base64
         if (isset($data['logo']) && str_starts_with($data['logo'], 'data:image')) {
             $image_data = $data['logo'];
@@ -116,10 +122,18 @@ class ConfiguracionController extends Controller
             return response()->json(['error' => true, 'message' => 'Usuario no encontrado'], 404);
         }
 
-        $data = $request->only(['nombre', 'email', 'foto_perfil']);
+        $data = $request->only(['nombre', 'email', 'foto_perfil', 'password']);
+
+        // Si se envió foto_perfil pero es una URL completa (del frontend), limpiarla a ruta relativa
+        if (isset($data['foto_perfil']) && str_contains($data['foto_perfil'], '/storage/')) {
+            $parts = explode('/storage/', $data['foto_perfil']);
+            $data['foto_perfil'] = '/storage/' . $parts[1];
+        }
 
         if ($request->filled('password')) {
             $data['password'] = Hash::make($request->password);
+        } else {
+            unset($data['password']);
         }
 
         // Manejo de foto de perfil Base64
@@ -132,6 +146,11 @@ class ConfiguracionController extends Controller
             $imageName = 'perfil_' . $usuario->id . '_' . time() . '.png';
             Storage::disk('public')->put('perfiles/' . $imageName, $decoded_image);
             $data['foto_perfil'] = '/storage/perfiles/' . $imageName;
+        }
+
+        // Mantener sincronía con la columna 'foto' por si se usa en otras partes (legacy)
+        if (isset($data['foto_perfil'])) {
+            $data['foto'] = $data['foto_perfil'];
         }
 
         $usuario->update($data);
