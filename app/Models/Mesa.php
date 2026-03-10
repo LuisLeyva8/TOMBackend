@@ -7,8 +7,8 @@ use Illuminate\Database\Eloquent\Model;
 class Mesa extends Model
 {
     protected $table = 'mesas';
-
-    protected $fillable = ['numero', 'capacidad', 'estado', 'mesero_id'];
+    public $timestamps = false;
+    protected $fillable = ['numero', 'capacidad', 'estado', 'mesero_id', 'mesa_padre_id'];
 
     public function ordenes()
     {
