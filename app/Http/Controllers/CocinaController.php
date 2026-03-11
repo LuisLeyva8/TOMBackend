@@ -2,17 +2,24 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Orden;
+use App\Models\Mesa;
+use App\Http\Traits\Loggable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
 
 class CocinaController extends Controller
 {
-    private function isAdmin($user) {
+    use Loggable;
+
+    private function isAdmin($user)
+    {
         return $user->categoria_id == 1; // Admin
     }
 
-    private function isCocina($user) {
+    private function isCocina($user)
+    {
         return $user->categoria_id == 3; // Cocina
     }
 
@@ -25,9 +32,9 @@ class CocinaController extends Controller
         }
 
         try {
-            $pendientes = DB::table('ordenes')->where('estado', 'pendiente')->count();
-            $preparando = DB::table('ordenes')->where('estado', 'preparacion')->count();
-            $completadas = DB::table('ordenes')->where('estado', 'listo')->whereDate('fecha', Carbon::today())->count();
+            $pendientes = DB::table('ordenes')->where('estado', Orden::ESTADO_ENVIADA)->count();
+            $preparando = DB::table('ordenes')->where('estado', Orden::ESTADO_PREPARACION)->count();
+            $completadas = DB::table('ordenes')->where('estado', Orden::ESTADO_LISTA)->whereDate('fecha', Carbon::today())->count();
 
             $contadores = [
                 'pendientes' => $pendientes,
@@ -37,7 +44,7 @@ class CocinaController extends Controller
 
             $ordenesQuery = DB::table('ordenes as o')
                 ->join('usuarios as u', 'o.mesero_id', '=', 'u.id')
-                ->whereIn('o.estado', ['pendiente', 'preparacion'])
+                ->whereIn('o.estado', [Orden::ESTADO_ENVIADA, Orden::ESTADO_PREPARACION, 'preparando'])
                 ->select(
                     'o.id',
                     'o.mesa',
@@ -58,30 +65,29 @@ class CocinaController extends Controller
                 false => DB::table('orden_items as oi')
                     ->join('productos as p', 'oi.producto_id', '=', 'p.id')
                     ->whereIn('oi.orden_id', $ordenIds)
-                    ->whereNotIn('oi.estado', ['cancelado', 'entregado', 'listo'])
-                    ->select('oi.id as item_id', 'oi.orden_id', 'p.id as producto_id', 'oi.cantidad', 'p.nombre', 'p.precio')
+                    ->whereNotIn('oi.estado', ['cancelado', 'entregado'])
+                    ->select('oi.id as item_id', 'oi.orden_id', 'p.id as producto_id', 'oi.cantidad', 'oi.estado as item_estado', 'p.nombre', 'p.precio')
                     ->get()
                     ->groupBy('orden_id')
             };
 
             $ordenes = $ordenes->map(function ($o) use ($items) {
-                // Ensure correct types
-                $o->id = (int)$o->id;
-                $o->minutos_pasados = (int)$o->minutos_pasados;
-                
+                $o->id = (int) $o->id;
+                $o->minutos_pasados = (int) $o->minutos_pasados;
+
                 $orderItems = $items->get($o->id) ?? collect();
-                $o->items = $orderItems->map(function($i) {
-                    $i->item_id = (int)$i->item_id;
-                    $i->producto_id = (int)$i->producto_id;
-                    $i->cantidad = (int)$i->cantidad;
-                    $i->precio = (float)$i->precio;
-                    return (array)$i;
+                $o->items = $orderItems->map(function ($i) {
+                    $i->item_id = (int) $i->item_id;
+                    $i->producto_id = (int) $i->producto_id;
+                    $i->cantidad = (int) $i->cantidad;
+                    $i->precio = (float) $i->precio;
+                    return (array) $i;
                 })->toArray();
-                return (array)$o;
+                return (array) $o;
             });
 
-            $ordenes_pendientes = $ordenes->where('estado', 'pendiente')->values()->toArray();
-            $ordenes_preparando = $ordenes->where('estado', 'preparacion')->values()->toArray();
+            $ordenes_pendientes = $ordenes->where('estado', Orden::ESTADO_ENVIADA)->values()->toArray();
+            $ordenes_preparando = $ordenes->whereIn('estado', [Orden::ESTADO_PREPARACION, 'preparando'])->values()->toArray();
 
             return response()->json([
                 'error' => false,
@@ -97,39 +103,54 @@ class CocinaController extends Controller
     // POST /api/cocina/estado
     public function actualizarEstado(Request $request)
     {
-        $orden_id = (int)$request->input('orden_id');
+        $orden_id = (int) $request->input('orden_id');
         $estado = $request->input('estado');
 
         if (!$orden_id || !$estado) {
             return response()->json(['error' => true, 'message' => 'Parámetros incompletos'], 400);
         }
 
-        if (!in_array($estado, ['pendiente', 'preparacion', 'listo', 'cancelado'])) {
+        if (!in_array($estado, [Orden::ESTADO_ENVIADA, Orden::ESTADO_PREPARACION, Orden::ESTADO_LISTA, Orden::ESTADO_CANCELADA])) {
             return response()->json(['error' => true, 'message' => 'Estado no válido']);
         }
 
         DB::beginTransaction();
         try {
-            DB::table('ordenes')->where('id', $orden_id)->update(['estado' => $estado]);
-
-            if ($estado === 'listo') {
-                DB::table('orden_items')
-                    ->where('orden_id', $orden_id)
-                    ->whereNotIn('estado', ['entregado', 'cancelado', 'listo'])
-                    ->update(['estado' => 'listo']);
+            $orden = DB::table('ordenes')->where('id', $orden_id)->lockForUpdate()->first();
+            if (!$orden) {
+                DB::rollBack();
+                return response()->json(['error' => true, 'message' => 'Orden no encontrada'], 404);
             }
 
-            if ($estado === 'cancelado') {
-                $mesa_num = DB::table('ordenes')->where('id', $orden_id)->value('mesa');
-                if ($mesa_num) {
-                    $activas = DB::table('ordenes')->where('mesa', $mesa_num)->whereNotIn('estado', ['entregado', 'cancelada', 'cancelado'])->count();
-                    if ($activas === 0) {
-                        DB::table('mesas')->where('numero', $mesa_num)->update(['estado' => 'libre']);
-                    }
+            // C-04 fix: verificar ANTES de actualizar si hay otras órdenes activas (para liberar mesa)
+            $mesa_num = $orden->mesa;
+
+            DB::table('ordenes')->where('id', $orden_id)->update(['estado' => $estado]);
+
+            if ($estado === Orden::ESTADO_LISTA) {
+                DB::table('orden_items')
+                    ->where('orden_id', $orden_id)
+                    ->whereNotIn('estado', [Orden::ESTADO_ENTREGADA, Orden::ESTADO_CANCELADA, Orden::ESTADO_LISTA])
+                    ->update(['estado' => Orden::ESTADO_LISTA]);
+            }
+
+            if ($estado === Orden::ESTADO_CANCELADA) {
+                // La orden YA fue marcada como cancelado arriba, así que la excluimos del conteo
+                $activas = DB::table('ordenes')
+                    ->where('mesa', $mesa_num)
+                    ->where('id', '!=', $orden_id)    // excluir la ya cancelada
+                    ->whereNotIn('estado', [Orden::ESTADO_ENTREGADA, Orden::ESTADO_CANCELADA, 'cancelado', Orden::ESTADO_COMPLETADA])
+                    ->count();
+
+                if ($activas === 0) {
+                    DB::table('mesas')->where('numero', $mesa_num)->update(['estado' => Mesa::ESTADO_LIBRE, 'mesero_id' => null]);
                 }
             }
 
             DB::commit();
+
+            $this->logActividad($request->user()->id ?? 0, "Cambió estado de orden $orden_id $estado", ['orden_id' => $orden_id, 'estado' => $estado]);
+
             return response()->json(['error' => false, 'message' => 'Estado actualizado correctamente', 'nuevo_estado' => $estado]);
         } catch (\Exception $e) {
             DB::rollBack();
@@ -141,8 +162,8 @@ class CocinaController extends Controller
     public function rechazarItem(Request $request)
     {
         $user = $request->user();
-        $orden_id = (int)$request->input('orden_id');
-        $producto_id = (int)$request->input('producto_id');
+        $orden_id = (int) $request->input('orden_id');
+        $producto_id = (int) $request->input('producto_id');
         $motivo = $request->input('motivo', 'Agotado');
 
         if (!$orden_id || !$producto_id) {
@@ -152,10 +173,12 @@ class CocinaController extends Controller
         DB::beginTransaction();
         try {
             $orden = DB::table('ordenes')->where('id', $orden_id)->lockForUpdate()->first();
-            if (!$orden) throw new \Exception("Orden no encontrada");
+            if (!$orden)
+                throw new \Exception("Orden no encontrada");
 
             $producto = DB::table('productos')->where('id', $producto_id)->first();
-            if (!$producto) throw new \Exception("Producto no encontrado");
+            if (!$producto)
+                throw new \Exception("Producto no encontrado");
 
             $cantidad_total = DB::table('orden_items')
                 ->where('orden_id', $orden_id)
@@ -167,8 +190,8 @@ class CocinaController extends Controller
                 throw new \Exception("El producto no está activo en esta orden o ya fue eliminado");
             }
 
-            $monto_restar = (float)$producto->precio * $cantidad_total;
-            $nuevo_total = max(0, (float)$orden->total - $monto_restar);
+            $monto_restar = (float) $producto->precio * $cantidad_total;
+            $nuevo_total = max(0, (float) $orden->total - $monto_restar);
 
             $nota_cocina = "\n[AGOTADO] Cocina canceló: $cantidad_total x {$producto->nombre}. Motivo: $motivo";
             $nuevos_comentarios = trim($orden->comentarios . $nota_cocina);
@@ -190,6 +213,9 @@ class CocinaController extends Controller
             ]);
 
             DB::commit();
+
+            $this->logActividad($user->id, "Cocina rechazó item de orden $orden_id", ['orden_id' => $orden_id, 'producto_id' => $producto_id, 'motivo' => $motivo]);
+
             return response()->json(['error' => false, 'message' => "Se notificó al mesero y se canceló el producto ({$producto->nombre})"]);
         } catch (\Exception $e) {
             DB::rollBack();
