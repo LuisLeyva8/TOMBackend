@@ -38,32 +38,45 @@ class DatosDemoSeeder extends Seeder
         // ── Productos (menú real del sistema) ─────────────────────────────────
         $productos = [
             // Tacos
-            ['nombre' => 'Taco de Suadero', 'descripcion' => 'Taco de suadero con cilantro y cebolla', 'precio' => 25.00, 'categoria' => 'comida', 'habilitado' => 1],
-            ['nombre' => 'Taco al Pastor', 'descripcion' => 'Taco al pastor con piña, cilantro y cebolla', 'precio' => 25.00, 'categoria' => 'comida', 'habilitado' => 1],
-            ['nombre' => 'Taco Campechano', 'descripcion' => 'Taco campechano (res y chorizo)', 'precio' => 28.00, 'categoria' => 'comida', 'habilitado' => 1],
-            ['nombre' => 'Taco de Bisteck', 'descripcion' => 'Taco de bistec de res a la plancha', 'precio' => 30.00, 'categoria' => 'comida', 'habilitado' => 1],
-            ['nombre' => 'Taco de Pollo', 'descripcion' => 'Taco de pollo asado con guacamole', 'precio' => 28.00, 'categoria' => 'comida', 'habilitado' => 1],
+            ['nombre' => 'Taco de Suadero', 'descripcion' => 'Taco de suadero con cilantro y cebolla', 'precio' => 25.00, 'categoria' => 'comida', 'habilitado' => 1, 'imagen_file' => 'TacosSuadero.png'],
+            ['nombre' => 'Taco al Pastor', 'descripcion' => 'Taco al pastor con piña, cilantro y cebolla', 'precio' => 25.00, 'categoria' => 'comida', 'habilitado' => 1, 'imagen_file' => 'TacosPastor.png'],
+            ['nombre' => 'Taco Campechano', 'descripcion' => 'Taco campechano (res y chorizo)', 'precio' => 28.00, 'categoria' => 'comida', 'habilitado' => 1, 'imagen_file' => 'TacosCampechano.png'],
+            ['nombre' => 'Taco de Bisteck', 'descripcion' => 'Taco de bistec de res a la plancha', 'precio' => 30.00, 'categoria' => 'comida', 'habilitado' => 1, 'imagen_file' => 'TacosBisteck.png'],
+            ['nombre' => 'Taco de Pollo', 'descripcion' => 'Taco de pollo asado con guacamole', 'precio' => 28.00, 'categoria' => 'comida', 'habilitado' => 1, 'imagen_file' => 'TacosPollo.png'],
             // Quesadillas
-            ['nombre' => 'Quesadilla de Queso', 'descripcion' => 'Quesadilla de queso Oaxaca', 'precio' => 35.00, 'categoria' => 'comida', 'habilitado' => 1],
-            ['nombre' => 'Quesadilla de Champiñones', 'descripcion' => 'Quesadilla de champiñones salteados', 'precio' => 40.00, 'categoria' => 'comida', 'habilitado' => 1],
+            ['nombre' => 'Quesadilla de Queso', 'descripcion' => 'Quesadilla de queso Oaxaca', 'precio' => 35.00, 'categoria' => 'comida', 'habilitado' => 1, 'imagen_file' => 'QuesadillaQueso.png'],
+            ['nombre' => 'Quesadilla de Champiñones', 'descripcion' => 'Quesadilla de champiñones salteados', 'precio' => 40.00, 'categoria' => 'comida', 'habilitado' => 1, 'imagen_file' => 'QuesadillaChampiñones.png'],
             // Bebidas no alcohólicas
-            ['nombre' => 'Coca-Cola 355ml', 'descripcion' => 'Refresco de Cola 355ml', 'precio' => 25.00, 'categoria' => 'refresco', 'habilitado' => 1],
-            ['nombre' => 'Agua Mineral 355ml', 'descripcion' => 'Agua mineral natural', 'precio' => 20.00, 'categoria' => 'bebida', 'habilitado' => 1],
-            ['nombre' => 'Horchata', 'descripcion' => 'Agua fresca de horchata (500ml)', 'precio' => 30.00, 'categoria' => 'bebida', 'habilitado' => 1],
-            ['nombre' => 'Jamaica', 'descripcion' => 'Agua fresca de jamaica (500ml)', 'precio' => 30.00, 'categoria' => 'bebida', 'habilitado' => 1],
-            ['nombre' => 'Jugo de Naranja', 'descripcion' => 'Jugo de naranja natural (400ml)', 'precio' => 35.00, 'categoria' => 'bebida', 'habilitado' => 1],
+            ['nombre' => 'Coca-Cola 355ml', 'descripcion' => 'Refresco de Cola 355ml', 'precio' => 25.00, 'categoria' => 'refresco', 'habilitado' => 1, 'imagen_file' => 'CocaCola335ml.png'],
+            ['nombre' => 'Agua Mineral 355ml', 'descripcion' => 'Agua mineral natural', 'precio' => 20.00, 'categoria' => 'bebida', 'habilitado' => 1, 'imagen_file' => 'Mineral.png'],
+            ['nombre' => 'Horchata', 'descripcion' => 'Agua fresca de horchata (500ml)', 'precio' => 30.00, 'categoria' => 'bebida', 'habilitado' => 1, 'imagen_file' => 'Horchata.png'],
+            ['nombre' => 'Jamaica', 'descripcion' => 'Agua fresca de jamaica (500ml)', 'precio' => 30.00, 'categoria' => 'bebida', 'habilitado' => 1, 'imagen_file' => 'Jamaica.png'],
+            ['nombre' => 'Jugo de Naranja', 'descripcion' => 'Jugo de naranja natural (400ml)', 'precio' => 35.00, 'categoria' => 'bebida', 'habilitado' => 1, 'imagen_file' => 'JugoNaranja3.png'],
             // Alcohólicas
-            ['nombre' => 'Cerveza Corona', 'descripcion' => 'Cerveza Corona 355ml', 'precio' => 45.00, 'categoria' => 'bebida', 'habilitado' => 1],
-            ['nombre' => 'Cerveza Modelo', 'descripcion' => 'Cerveza Modelo Especial 355ml', 'precio' => 45.00, 'categoria' => 'bebida', 'habilitado' => 1],
+            ['nombre' => 'Cerveza Corona', 'descripcion' => 'Cerveza Corona 355ml', 'precio' => 45.00, 'categoria' => 'bebida', 'habilitado' => 1, 'imagen_file' => 'Corona.png'],
+            ['nombre' => 'Cerveza Modelo', 'descripcion' => 'Cerveza Modelo Especial 355ml', 'precio' => 45.00, 'categoria' => 'bebida', 'habilitado' => 1, 'imagen_file' => 'Modelo.png'],
             // Postres
-            ['nombre' => 'Flan', 'descripcion' => 'Flan casero de vainilla', 'precio' => 35.00, 'categoria' => 'postre', 'habilitado' => 1],
-            ['nombre' => 'Churros (3 pzas)', 'descripcion' => 'Churros con azúcar y canela', 'precio' => 30.00, 'categoria' => 'postre', 'habilitado' => 1],
+            ['nombre' => 'Flan', 'descripcion' => 'Flan casero de vainilla', 'precio' => 35.00, 'categoria' => 'postre', 'habilitado' => 1, 'imagen_file' => 'Flan.png'],
+            ['nombre' => 'Churros (3 pzas)', 'descripcion' => 'Churros con azúcar y canela', 'precio' => 30.00, 'categoria' => 'postre', 'habilitado' => 1, 'imagen_file' => 'Churros3piezas.png'],
         ];
 
         foreach ($productos as $prod) {
+            $imagenFile = $prod['imagen_file'] ?? null;
+            unset($prod['imagen_file']);
+
+            $imagenBase64 = null;
+            if ($imagenFile) {
+                $path = database_path('seeders/imagenes/' . $imagenFile);
+                if (file_exists($path)) {
+                    $mime = mime_content_type($path);
+                    $data = file_get_contents($path);
+                    $imagenBase64 = 'data:' . $mime . ';base64,' . base64_encode($data);
+                }
+            }
+
             DB::table('productos')->updateOrInsert(
-            ['nombre' => $prod['nombre']],
-                array_merge($prod, ['fecha_creacion' => now()])
+                ['nombre' => $prod['nombre']],
+                array_merge($prod, ['fecha_creacion' => now(), 'imagen' => $imagenBase64])
             );
         }
 
@@ -88,7 +101,7 @@ class DatosDemoSeeder extends Seeder
 
         foreach ($inventario as $item) {
             DB::table('inventario')->updateOrInsert(
-            ['codigo' => $item['codigo']],
+                ['codigo' => $item['codigo']],
                 array_merge($item, ['descripcion' => null])
             );
         }
