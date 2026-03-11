@@ -8,6 +8,13 @@ class Mesa extends Model
 {
     protected $table = 'mesas';
     public $timestamps = false;
+
+    const ESTADO_LIBRE = 'libre';
+    const ESTADO_OCUPADA = 'ocupada';
+    const ESTADO_RESERVADA = 'reservada';
+    const ESTADO_MANTENIMIENTO = 'mantenimiento';
+    const ESTADO_POR_PAGAR = 'por_pagar';
+
     protected $fillable = ['numero', 'capacidad', 'estado', 'mesero_id', 'mesa_padre_id'];
 
     public function ordenes()

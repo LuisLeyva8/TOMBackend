@@ -65,24 +65,37 @@ class ConfiguracionController extends Controller
         $negocio->fill($data);
         $negocio->save();
 
-        // Si el tipo de asignación cambió, reiniciamos estados
+        // M-08: Guard para cambio de modo con órdenes activas
         if (isset($data['tipo_asignacion_mesas']) && $data['tipo_asignacion_mesas'] !== $old_tipo) {
+            $force = filter_var($request->input('force', false), FILTER_VALIDATE_BOOLEAN);
+
+            $estadosActivos = ['pendiente', 'preparacion', 'preparando', 'listo', 'entregado', 'por_pagar'];
+            $ordenesActivas = Orden::whereIn('estado', $estadosActivos)->count();
+
+            if ($ordenesActivas > 0 && !$force) {
+                return response()->json([
+                    'error' => true,
+                    'requiere_confirmacion' => true,
+                    'ordenes_activas' => $ordenesActivas,
+                    'message' => "Hay $ordenesActivas orden(es) activa(s). Cambiar de modo cancelará todas. Envía force=true para confirmar."
+                ], 409);
+            }
+
             // 1. Reiniciar mesas (excepto las marcadas como reservadas)
             Mesa::where('estado', '!=', 'reservada')->update([
                 'estado' => 'libre',
                 'mesero_id' => null,
                 'mesa_padre_id' => null
             ]);
-
             // Incluso las reservadas deben perder el mesero y el padre para el nuevo modo
             Mesa::where('estado', 'reservada')->update([
                 'mesero_id' => null,
                 'mesa_padre_id' => null
             ]);
-
-            // 2. Cancelar órdenes activas (ya que el flujo de trabajo cambió)
-            Orden::whereIn('estado', ['pendiente', 'preparacion', 'preparando', 'listo', 'entregado'])
-                ->update(['estado' => 'cancelada']);
+            // 2. Cancelar órdenes activas si se confirmó con force=true
+            if ($ordenesActivas > 0) {
+                Orden::whereIn('estado', $estadosActivos)->update(['estado' => 'cancelada']);
+            }
         }
 
         return response()->json([
