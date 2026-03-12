@@ -252,7 +252,7 @@ class OrdenController extends Controller
                     'descripcion' => $row->descripcion,
                     'precio' => (float) $row->precio,
                     'categoria' => $row->categoria,
-                    'imagen_path' => ($row->imagen ?? null) ? '/uploads/productos/' . $row->imagen : null,
+                    'imagen_path' => $row->imagen ?? null,
                     'habilitado' => $row->habilitado
                 ];
             })->toArray();
