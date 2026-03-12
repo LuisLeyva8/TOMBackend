@@ -10,7 +10,10 @@ use Illuminate\Support\Facades\Auth;
 
 class JwtMiddleware
 {
-    private $secret = "ServiCore_SecretKey2026!";
+    private function getSecret(): string
+    {
+        return env('JWT_SECRET', 'ServiCore_SecretKey2026!');
+    }
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -38,7 +41,7 @@ class JwtMiddleware
         $user = Usuario::find($payload['user_id']);
         if ($user) {
             Auth::login($user);
-            $request->setUserResolver(fn () => $user);
+            $request->setUserResolver(fn() => $user);
         }
 
         return $next($request);
@@ -54,7 +57,8 @@ class JwtMiddleware
         // 2. Check standard headers
         $authHeader = $request->header('Authorization') ?: $request->header('Api-Token');
 
-        if (!$authHeader) return null;
+        if (!$authHeader)
+            return null;
 
         if (preg_match('/Bearer\s(\S+)/', $authHeader, $matches)) {
             return $matches[1];
@@ -65,22 +69,26 @@ class JwtMiddleware
 
     private function validateJWT($jwt)
     {
+        $secret = $this->getSecret();
         $tokenParts = explode('.', $jwt);
-        if (count($tokenParts) != 3) return false;
+        if (count($tokenParts) != 3)
+            return false;
 
         $base64UrlHeader = $tokenParts[0];
         $base64UrlPayload = $tokenParts[1];
         $signature_provided = $tokenParts[2];
 
-        $signature = hash_hmac('sha256', $base64UrlHeader . "." . $base64UrlPayload, $this->secret, true);
+        $signature = hash_hmac('sha256', $base64UrlHeader . "." . $base64UrlPayload, $secret, true);
         $base64UrlSignature = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode($signature));
 
-        if (!hash_equals($base64UrlSignature, $signature_provided)) return false;
+        if (!hash_equals($base64UrlSignature, $signature_provided))
+            return false;
 
         $payload = base64_decode(str_replace(['-', '_'], ['+', '/'], $base64UrlPayload));
         $payload_data = json_decode($payload, true);
 
-        if (isset($payload_data['exp']) && $payload_data['exp'] < time()) return false;
+        if (isset($payload_data['exp']) && $payload_data['exp'] < time())
+            return false;
 
         return $payload_data;
     }

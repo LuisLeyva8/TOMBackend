@@ -32,6 +32,7 @@ class Usuario extends Authenticatable
         'ultimo_login',
         'foto',
         'foto_perfil',
+        'tema',
     ];
 
     protected $hidden = ['password', 'remember_token'];

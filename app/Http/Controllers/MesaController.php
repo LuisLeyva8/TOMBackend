@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Usuario;
+use App\Http\Traits\Loggable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use App\Models\Mesa;
 use App\Models\Orden;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Log;
 
 /**
  * MesaController
@@ -28,11 +31,14 @@ use Carbon\Carbon;
  */
 class MesaController extends Controller
 {
+    use Loggable;
+
     /**
      * GET /api/mesas?estado=
      */
     public function index(Request $request)
     {
+        Log::info('MesaController@index: Iniciando consulta de mesas.', ['estado' => $request->estado]);
         try {
             $query = DB::table('mesas as m')
                 ->leftJoin('usuarios as u', 'm.mesero_id', '=', 'u.id')
@@ -65,10 +71,10 @@ class MesaController extends Controller
             // Calcular stats
             $all = DB::table('mesas')->select('estado')->get();
             $stats = [
-                'libre' => $all->where('estado', 'libre')->count(),
-                'ocupada' => $all->where('estado', 'ocupada')->count(),
-                'reservada' => $all->where('estado', 'reservada')->count(),
-                'mantenimiento' => $all->where('estado', 'mantenimiento')->count(),
+                'libre' => $all->where('estado', Mesa::ESTADO_LIBRE)->count(),
+                'ocupada' => $all->where('estado', Mesa::ESTADO_OCUPADA)->count(),
+                'reservada' => $all->where('estado', Mesa::ESTADO_RESERVADA)->count(),
+                'mantenimiento' => $all->where('estado', Mesa::ESTADO_MANTENIMIENTO)->count(),
                 'total' => $all->count(),
             ];
 
@@ -93,7 +99,7 @@ class MesaController extends Controller
             $id = DB::table('mesas')->insertGetId([
                 'numero' => $request->numero,
                 'capacidad' => $request->capacidad,
-                'estado' => 'libre',
+                'estado' => Mesa::ESTADO_LIBRE,
             ]);
 
             return response()->json(['error' => false, 'message' => 'Mesa creada correctamente.', 'id' => $id]);
@@ -115,7 +121,7 @@ class MesaController extends Controller
 
             $updateData = ['estado' => $request->estado];
 
-            if ($request->estado === 'libre') {
+            if ($request->estado === Mesa::ESTADO_LIBRE) {
                 $updateData['mesero_id'] = null;
                 $updateData['mesa_padre_id'] = null;
 
@@ -125,7 +131,7 @@ class MesaController extends Controller
                 if ($mesa) {
                     // 2. Liberar mesas que tengan a esta como padre
                     DB::table('mesas')->where('mesa_padre_id', $id)->update([
-                        'estado' => 'libre',
+                        'estado' => Mesa::ESTADO_LIBRE,
                         'mesero_id' => null,
                         'mesa_padre_id' => null
                     ]);
@@ -133,12 +139,14 @@ class MesaController extends Controller
                     // 3. Cancelar órdenes activas de esta mesa
                     DB::table('ordenes')
                         ->where('mesa', (string) $mesa->numero)
-                        ->whereIn('estado', ['pendiente', 'preparacion', 'preparando', 'listo', 'entregado'])
+                        ->whereIn('estado', ['pendiente', 'preparacion', 'preparando', 'listo', 'entregado', 'por_pagar'])
                         ->update(['estado' => 'cancelada']);
                 }
             }
 
             DB::table('mesas')->where('id', $id)->update($updateData);
+
+            $this->logActividad($request->user()->id ?? 0, "Actualizó estado de mesa $id a {$request->estado}", ['estado' => $request->estado]);
 
             DB::commit();
             return response()->json(['error' => false, 'message' => 'Estado de mesa actualizado.']);
@@ -222,12 +230,30 @@ class MesaController extends Controller
 
     /**
      * GET /api/mesas/disponibles
-     * (Retorna solo las mesas libres para el flujo dinámico)
+     * En modo dinámico: mesas libres sin mesero asignado.
+     * En modo estático: mesas libres asignadas AL MISMO mesero que hace la solicitud.
      */
-    public function getDisponibles()
+    public function getDisponibles(Request $request)
     {
         try {
-            $mesas = DB::table('mesas')->where('estado', 'libre')->orderBy('numero')->get();
+            $user = $request->user();
+            $negocio = DB::table('negocio')->first();
+            $esDinamica = $negocio && ($negocio->tipo_asignacion_mesas ?? 'estatica') === 'dinamica';
+
+            $query = DB::table('mesas')
+                ->where('estado', Mesa::ESTADO_LIBRE)
+                ->whereNull('mesa_padre_id')
+                ->orderBy('numero');
+
+            if ($esDinamica) {
+                // Modo dinámico: mesas libres sin mesero asignado (abiertas para cualquiera)
+                $query->whereNull('mesero_id');
+            } else {
+                // Modo estático: solo las mesas libres asignadas al mesero actual
+                $query->where('mesero_id', $user->id);
+            }
+
+            $mesas = $query->get();
             return response()->json(['error' => false, 'mesas' => $mesas]);
         } catch (\Throwable $e) {
             return response()->json(['error' => true, 'message' => $e->getMessage()], 500);
@@ -253,6 +279,7 @@ class MesaController extends Controller
             $primary_mesa_id = $mesa_ids[0];
             $personas = $request->personas;
 
+            // Bloquear filas para evitar race conditions entre meseros
             $mesas = DB::table('mesas')->whereIn('id', $mesa_ids)->lockForUpdate()->get();
 
             if ($mesas->count() !== count($mesa_ids)) {
@@ -260,8 +287,11 @@ class MesaController extends Controller
             }
 
             foreach ($mesas as $mesa) {
-                if ($mesa->estado !== 'libre') {
-                    throw new \Exception("La mesa {$mesa->numero} ya no está disponible.");
+                if ($mesa->estado !== Mesa::ESTADO_LIBRE) {
+                    throw new \Exception("La mesa {$mesa->numero} ya no está disponible. Fue tomada por otro mesero.");
+                }
+                if (!is_null($mesa->mesero_id)) {
+                    throw new \Exception("La mesa {$mesa->numero} ya tiene un mesero asignado.");
                 }
             }
 
@@ -269,35 +299,48 @@ class MesaController extends Controller
 
             // Marcar todas como ocupadas y asignadas al mesero
             DB::table('mesas')->whereIn('id', $mesa_ids)->update([
-                'estado' => 'ocupada',
+                'estado' => Mesa::ESTADO_OCUPADA,
                 'mesero_id' => $mesero_id
             ]);
 
-            // Si hay más de una, unirlas
+            // Si hay más de una, unirlas (las hijas apuntan al padre)
             if (count($mesa_ids) > 1) {
-                // array_slice excluye la principal
                 DB::table('mesas')->whereIn('id', array_slice($mesa_ids, 1))->update([
                     'mesa_padre_id' => $primary_mesa_id
                 ]);
             }
 
-            // Crear una orden inicial vacía para registrar las personas y la fecha.
-            $orden_id = DB::table('ordenes')->insertGetId([
-                'mesero_id' => $mesero_id,
-                'mesa' => (string) $primary_mesa->numero,
-                'mesa_id' => $primary_mesa->id,
-                'personas' => $personas,
-                'estado' => 'pendiente',
-                'total' => 0,
-                // El timestamp fecha se llena automático si BD lo permite, pero mejor explícito
-                'fecha' => now()
-            ]);
+            // Verificar si ya existe una orden activa para esta mesa hoy (evitar duplicados)
+            $ordenExistente = DB::table('ordenes')
+                ->where('mesa', (string) $primary_mesa->numero)
+                ->whereIn('estado', ['pendiente', 'preparacion', 'listo', 'entregado', 'por_pagar'])
+                ->whereDate('fecha', now()->toDateString())
+                ->first();
+
+            if ($ordenExistente) {
+                // Reutilizar la orden existente en lugar de crear una duplicada
+                $orden_id = $ordenExistente->id;
+            } else {
+                // Crear orden inicial (contenedor) para registrar personas y fecha
+                $orden_id = DB::table('ordenes')->insertGetId([
+                    'mesero_id' => $mesero_id,
+                    'mesa' => (string) $primary_mesa->numero,
+                    'mesa_id' => $primary_mesa->id,
+                    'personas' => $personas,
+                    'estado' => Orden::ESTADO_ENVIADA,
+                    'total' => 0,
+                    'fecha' => now()
+                ]);
+            }
 
             DB::commit();
+            $this->logActividad($mesero_id, "Abrió mesa {$primary_mesa->numero}", ['mesa' => $primary_mesa->numero, 'mesa_id' => $primary_mesa->id]);
+
             return response()->json([
                 'error' => false,
                 'message' => 'Mesa(s) asignada(s) correctamente.',
-                'orden_id' => $orden_id
+                'orden_id' => $orden_id,
+                'mesa_numero' => (string) $primary_mesa->numero
             ]);
         } catch (\Throwable $e) {
             DB::rollBack();
@@ -337,7 +380,7 @@ class MesaController extends Controller
             $nuevas_mesas = DB::table('mesas')->whereIn('id', $nuevas_mesas_ids)->lockForUpdate()->get();
 
             foreach ($nuevas_mesas as $NM) {
-                if ($NM->estado !== 'libre') {
+                if ($NM->estado !== Mesa::ESTADO_LIBRE) {
                     throw new \Exception("La mesa destino {$NM->numero} no está libre.");
                 }
             }
@@ -357,21 +400,52 @@ class MesaController extends Controller
                 ]);
             }
 
-            // 2. Liberar mesa(s) actual(es) (la principal y las hijas)
-            DB::table('mesas')
-                ->where('id', $mesa_actual->id)
-                ->orWhere('mesa_padre_id', $mesa_actual->id)
-                ->update([
-                    'estado' => 'libre',
-                    'mesero_id' => null,
-                    'mesa_padre_id' => null
+            // Determinar modo de asignación
+            $negocio = DB::table('negocio')->first();
+            $esDinamica = $negocio && ($negocio->tipo_asignacion_mesas ?? 'estatica') === 'dinamica';
+
+            if ($esDinamica) {
+                // ── Modo DINÁMICO ──────────────────────────────────────────────────
+                // La asignación de mesero es temporal; al liberar se borra el mesero_id.
+                // Al ocupar la nueva, se hereda el mesero de la mesa origen.
+
+                // 2. Liberar mesa(s) actual(es)
+                DB::table('mesas')
+                    ->where('id', $mesa_actual->id)
+                    ->orWhere('mesa_padre_id', $mesa_actual->id)
+                    ->update([
+                        'estado' => Mesa::ESTADO_LIBRE,
+                        'mesero_id' => null,
+                        'mesa_padre_id' => null
+                    ]);
+
+                // 3. Ocupar nueva(s): heredar el mesero de la mesa origen
+                DB::table('mesas')->whereIn('id', $nuevas_mesas_ids)->update([
+                    'estado' => Mesa::ESTADO_OCUPADA,
+                    'mesero_id' => $mesa_actual->mesero_id
                 ]);
 
-            // 3. Ocupar nueva(s) mesa(s)
-            DB::table('mesas')->whereIn('id', $nuevas_mesas_ids)->update([
-                'estado' => 'ocupada',
-                'mesero_id' => $mesa_actual->mesero_id
-            ]);
+            } else {
+                // ── Modo ESTÁTICO ──────────────────────────────────────────────────
+                // El admin asignó mesero_id a cada mesa. No debe modificarse.
+                // Solo cambiamos el estado; cada mesa conserva su mesero asignado.
+
+                // 2. Liberar mesa(s) actual(es): solo estado, preservar mesero_id
+                DB::table('mesas')
+                    ->where('id', $mesa_actual->id)
+                    ->orWhere('mesa_padre_id', $mesa_actual->id)
+                    ->update([
+                        'estado' => Mesa::ESTADO_LIBRE,
+                        'mesa_padre_id' => null
+                        // mesero_id permanece intacto (asignación del admin)
+                    ]);
+
+                // 3. Ocupar nueva(s): solo cambiar estado, respetar mesero_id existente
+                DB::table('mesas')->whereIn('id', $nuevas_mesas_ids)->update([
+                    'estado' => Mesa::ESTADO_OCUPADA
+                    // mesero_id permanece intacto (asignación del admin)
+                ]);
+            }
 
             // Unir si son varias
             if (count($nuevas_mesas_ids) > 1) {

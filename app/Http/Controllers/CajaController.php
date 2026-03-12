@@ -5,9 +5,13 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
+use App\Http\Traits\TieneRoles;
+use App\Http\Traits\Loggable;
 
 class CajaController extends Controller
 {
+    use TieneRoles;  // L-03: Roles centralizados en trait compartido
+    use Loggable;
     private function isAdmin($user)
     {
         return $user->categoria_id == 1; // Admin
@@ -29,6 +33,8 @@ class CajaController extends Controller
         $monto_inicial = (float) $request->input('monto_inicial', 0.0);
         $ultima_id = (int) DB::table('ordenes')->max('id');
         $apertura = Carbon::now()->format('Y-m-d H:i:s');
+
+        $this->logActividad($user->id, "Abrió caja", ['monto_inicial' => $monto_inicial]);
 
         return response()->json([
             'error' => false,
@@ -150,13 +156,13 @@ class CajaController extends Controller
                 })->toArray();
         }
 
-        // Totales globales para el resumen (sin paginación)
+        // M-14: Totales solo de órdenes ya cobradas (estado='completada'), no de pendientes ni por_pagar
         $queryTotales = DB::table('ordenes as o')
             ->leftJoin('facturacion as f', function ($join) {
                 $join->on('f.orden_id', '=', 'o.id')
                     ->where('f.estado', '=', 'activo');
             })
-            ->whereNotIn('o.estado', ['cancelado', 'cancelada']);
+            ->where('o.estado', 'completada');  // Solo ventas confirmadas
 
         if ($filtro_orden_id > 0) {
             $queryTotales->where('o.id', $filtro_orden_id);
@@ -260,10 +266,7 @@ class CajaController extends Controller
                 $motivo = !empty($row->motivo_cancelacion) ? $row->motivo_cancelacion : 'Sin motivo';
                 $lineas[] = "Mesa $mesa | $fecha | $mesero | CANCELADA | Motivo: $motivo | $" . number_format($total, 2);
                 $total_canceladas += $total;
-                $contador_canceladas++;
-
-                $total_ordenes_caja++;
-                $monto_total_caja += $total;
+                $contador_canceladas++;  // C-08: Solo contar canceladas, NO sumar al monto total ni a total_ordenes
             } else {
                 $lineas[] = "Mesa $mesa | $fecha | $mesero | $metodo_pago_show | $" . number_format($total, 2);
                 $total_ordenes_caja++;
@@ -291,6 +294,8 @@ class CajaController extends Controller
                 'ordenes' => $total_ordenes_caja,
                 'detalles' => json_encode($lineas, JSON_UNESCAPED_UNICODE)
             ]);
+
+            $this->logActividad($user->id, "Generó corte $tipo_corte", ['corte_id' => $corte_id, 'monto' => $monto_total_caja]);
         }
 
         return response()->json([

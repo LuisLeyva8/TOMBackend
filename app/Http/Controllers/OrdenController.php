@@ -5,9 +5,15 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
+use App\Http\Traits\TieneRoles;
+use App\Http\Traits\Loggable;
+use App\Models\Orden;
+use App\Models\Mesa;
 
 class OrdenController extends Controller
 {
+    use TieneRoles;  // L-03: Roles centralizados en trait compartido
+    use Loggable;
     private function isAdmin($user)
     {
         return $user->categoria_id == 1; // 1 = Admin
@@ -102,7 +108,7 @@ class OrdenController extends Controller
         $query = DB::table('ordenes as o')
             ->join('usuarios as u', 'o.mesero_id', '=', 'u.id')
             ->select('o.id', 'o.mesa', 'o.estado', 'o.total', 'o.fecha', 'u.usuario as mesero_nombre')
-            ->whereIn('o.estado', ['pendiente', 'preparacion', 'listo', 'preparando', 'entregado', 'por_pagar'])
+            ->whereIn('o.estado', [Orden::ESTADO_ENVIADA, Orden::ESTADO_PREPARACION, Orden::ESTADO_LISTA, 'preparando', Orden::ESTADO_ENTREGADA, Orden::ESTADO_POR_PAGAR])
             ->whereDate('o.fecha', Carbon::today());
 
         if (!$this->isAdmin($user) && !$this->isCaja($user)) {
@@ -126,11 +132,34 @@ class OrdenController extends Controller
         // Si es mesero, filtrar según el tipo de asignación
         $mesasFiltradas = $todasLasMesas;
         if (!$this->isAdmin($user) && !$this->isCaja($user)) {
-            // En ambos casos (dinámica o estática), el mesero solo ve sus mesas asignadas en el salón principal.
-            // Para las dinámicas, solo se mostrarán las que el mesero "abrió".
-            $mesasFiltradas = $todasLasMesas->filter(function ($m) use ($user) {
-                return $m->mesero_id == $user->id;
-            });
+            if ($tipo_asignacion === 'dinamica') {
+                // Modo dinámico: solo mesas que el mesero abrió (mesero_id asignado)
+                $mesasFiltradas = $todasLasMesas->filter(function ($m) use ($user) {
+                    return $m->mesero_id == $user->id;
+                });
+            } else {
+                // Modo estático: mesas asignadas formalmente al mesero
+                // O mesas que tienen órdenes activas del mismo mesero hoy
+                // (para cuando el admin no asignó mesero_id pero el mesero ya tomó la orden)
+                $mesasConOrdenHoy = DB::table('ordenes')
+                    ->where('mesero_id', $user->id)
+                    ->whereIn('estado', [Orden::ESTADO_ENVIADA, Orden::ESTADO_PREPARACION, Orden::ESTADO_LISTA, 'preparando', Orden::ESTADO_ENTREGADA, Orden::ESTADO_POR_PAGAR])
+                    ->whereDate('fecha', Carbon::today())
+                    ->pluck('mesa')
+                    ->map(fn($mesa) => (string) trim(explode(',', (string) $mesa)[0]))
+                    ->unique()
+                    ->toArray();
+
+                $mesasFiltradas = $todasLasMesas->filter(function ($m) use ($user, $mesasConOrdenHoy) {
+                    // Ver la mesa si está asignada (formalmente) al mesero
+                    if ($m->mesero_id == $user->id)
+                        return true;
+                    // O si el mesero tiene una orden activa hoy en esa mesa
+                    if (in_array((string) $m->numero, $mesasConOrdenHoy))
+                        return true;
+                    return false;
+                });
+            }
         }
 
         // Agrupación de mesas unidas (Solo mostrar padres, concatenar números de hijas)
@@ -161,8 +190,8 @@ class OrdenController extends Controller
 
         $ord_res = DB::table('ordenes as o')
             ->select('o.mesa', 'o.id as orden_id', 'o.estado', 'o.total', 'o.fecha', 'o.comentarios')
-            ->selectRaw("(SELECT COUNT(*) FROM orden_items oi WHERE oi.orden_id = o.id AND oi.estado = 'listo') as items_listos")
-            ->whereIn('o.estado', ['pendiente', 'preparacion', 'listo', 'preparando', 'entregado', 'por_pagar'])
+            ->selectRaw("(SELECT COUNT(*) FROM orden_items oi WHERE oi.orden_id = o.id AND oi.estado = '" . Orden::ESTADO_LISTA . "') as items_listos")
+            ->whereIn('o.estado', [Orden::ESTADO_ENVIADA, Orden::ESTADO_PREPARACION, Orden::ESTADO_LISTA, 'preparando', Orden::ESTADO_ENTREGADA, Orden::ESTADO_POR_PAGAR])
             ->whereDate('o.fecha', Carbon::today())
             ->orderBy('o.fecha', 'desc')
             ->get();
@@ -192,10 +221,10 @@ class OrdenController extends Controller
             // Para buscar la orden, usamos el numeroOriginal (el del padre)
             $m['orden_activa'] = $ordenes_activas[$m['numeroOriginal']] ?? null;
 
-            if ($m['estado'] === 'libre' && isset($res_hoy[$m['id']])) {
+            if ($m['estado'] === Mesa::ESTADO_LIBRE && isset($res_hoy[$m['id']])) {
                 $check_time = Carbon::parse($res_hoy[$m['id']]);
                 if ($check_time->diffInHours(Carbon::now(), false) >= -2 && $check_time->diffInHours(Carbon::now(), false) <= 0) {
-                    $m['estado'] = 'reservada';
+                    $m['estado'] = Mesa::ESTADO_RESERVADA;
                     $m['proxima_reserva'] = substr($res_hoy[$m['id']], 0, 5);
                 }
             }
@@ -306,7 +335,7 @@ class OrdenController extends Controller
             $userData = DB::table('usuarios')->find($user->id);
             if ($userData && $userData->limpiar_historial_at) {
                 $query->where(function ($q) use ($userData) {
-                    $q->whereNotIn('o.estado', ['completada', 'cancelada', 'cancelado'])
+                    $q->whereNotIn('o.estado', [Orden::ESTADO_COMPLETADA, Orden::ESTADO_CANCELADA, 'cancelado'])
                         ->orWhere('o.fecha', '>', $userData->limpiar_historial_at);
                 });
             }
@@ -403,6 +432,26 @@ class OrdenController extends Controller
             return response()->json(['error' => true, 'message' => 'Debe agregar al menos un producto']);
         }
 
+        // Regla: No se puede crear una nueva orden si la mesa ya tiene una cuenta cerrada (por_pagar)
+        $cuentaCerrada = DB::table('ordenes')
+            ->where('mesa', (string) $mesa)
+            ->where('estado', Orden::ESTADO_POR_PAGAR)
+            ->whereDate('fecha', Carbon::today())
+            ->exists();
+        if ($cuentaCerrada) {
+            return response()->json(['error' => true, 'message' => 'La cuenta de esta mesa ya fue cerrada. Espera a que caja la procese.']);
+        }
+
+        // Regla: En modo dinámico, el mesero debe ser el dueño de la mesa
+        $negocio = DB::table('negocio')->first();
+        $esDinamica = $negocio && ($negocio->tipo_asignacion_mesas ?? 'estatica') === 'dinamica';
+        if ($esDinamica && !$this->isAdmin($user) && !$this->isCaja($user)) {
+            $mesaRow = DB::table('mesas')->where('numero', $mesa)->first();
+            if ($mesaRow && $mesaRow->mesero_id && $mesaRow->mesero_id != $user->id) {
+                return response()->json(['error' => true, 'message' => 'Esta mesa está asignada a otro mesero.']);
+            }
+        }
+
         $total = 0.0;
         $items_validos = [];
 
@@ -465,30 +514,11 @@ class OrdenController extends Controller
                 ]);
             }
 
-            DB::table('mesas')->where('numero', $mesa)->update(['estado' => 'ocupada']);
+            DB::table('mesas')->where('numero', $mesa)->update(['estado' => Mesa::ESTADO_OCUPADA]);
 
-            $res_mesa = DB::table('mesas')->where('numero', $mesa)->first();
-            if ($res_mesa) {
-                $check_res = DB::table('reservaciones')
-                    ->where('mesa_id', $res_mesa->id)
-                    ->where('estado', 'completada')
-                    ->whereDate('fecha', Carbon::today())
-                    ->whereNull('hora_salida')
-                    ->exists();
-
-                if (!$check_res) {
-                    DB::table('reservaciones')->insert([
-                        'mesa_id' => $res_mesa->id,
-                        'cliente' => 'Cliente (Walk-in)',
-                        'fecha' => Carbon::today(),
-                        'hora' => Carbon::now()->format('H:i:s'),
-                        'fecha_hora' => Carbon::now(),
-                        'personas' => 2,
-                        'estado' => 'completada',
-                    ]);
-                }
-            }
             DB::commit();
+
+            $this->logActividad($user->id, "Creó orden para mesa $mesa", ['mesa' => $mesa, 'orden_id' => $orden_id]);
 
             return response()->json([
                 'error' => false,
@@ -498,6 +528,7 @@ class OrdenController extends Controller
             ]);
         } catch (\Exception $e) {
             DB::rollBack();
+            $this->logActividad($user->id, "Error al crear orden para mesa $mesa", ['mesa' => $mesa, 'error' => $e->getMessage()]);
             return response()->json(['error' => true, 'message' => 'Error: ' . $e->getMessage()], 500);
         }
     }
@@ -508,6 +539,15 @@ class OrdenController extends Controller
         $items = $request->input('items', []);
         if (empty($items)) {
             return response()->json(['error' => true, 'message' => 'Faltan parámetros']);
+        }
+
+        // Regla: No se pueden agregar items a una orden cerrada, pagada o cancelada
+        $orden = DB::table('ordenes')->where('id', $id)->first();
+        if (!$orden) {
+            return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
+        }
+        if (in_array($orden->estado, [Orden::ESTADO_POR_PAGAR, Orden::ESTADO_COMPLETADA, Orden::ESTADO_CANCELADA, 'cancelado'])) {
+            return response()->json(['error' => true, 'message' => 'No se pueden agregar productos a una orden en estado ' . $orden->estado]);
         }
 
         $total_adicional = 0;
@@ -538,7 +578,8 @@ class OrdenController extends Controller
             $pid = (int) ($item['producto_id'] ?? 0);
             $prod = DB::table('productos')->where('id', $pid)->first();
             if ($prod) {
-                $total_adicional += (float) $prod->precio * $cant;
+                $precio = (float) $prod->precio;
+                $total_adicional += $precio * $cant;
                 DB::table('orden_items')->insert([
                     'orden_id'    => $id,
                     'producto_id' => $pid,
@@ -555,6 +596,8 @@ class OrdenController extends Controller
             'total'  => DB::raw("total + $total_adicional"),
             'estado' => 'pendiente'
         ]);
+
+        $this->logActividad($request->user()->id ?? 0, "Agregó items a orden $id", ['orden_id' => $id]);
 
         $nuevo_total = DB::table('ordenes')->where('id', $id)->value('total');
 
@@ -576,12 +619,18 @@ class OrdenController extends Controller
             return response()->json(['error' => true, 'message' => 'Sin permiso para cancelar esta orden']);
         }
 
+        // M-05: Usar update directo con bindings para evitar inyección SQL en CONCAT
         DB::table('ordenes')->where('id', $id)->update([
             'estado' => 'cancelada',
-            'comentarios' => DB::raw("CONCAT(COALESCE(comentarios, ''), '\\n[Cancelada] Motivo: ', '$motivo', ' | ', '$coment')")
         ]);
+        DB::statement(
+            "UPDATE ordenes SET comentarios = CONCAT(COALESCE(comentarios,''), ?) WHERE id = ?",
+            ["\n[Cancelada] Motivo: $motivo | $coment", $id]
+        );
 
         $this->liberarMesa($orden->mesa);
+
+        $this->logActividad($user->id, "Canceló orden $id", ['orden_id' => $id, 'motivo' => $motivo]);
 
         return response()->json(['error' => false, 'message' => 'Orden cancelada correctamente']);
     }
@@ -610,7 +659,7 @@ class OrdenController extends Controller
         $item_row = DB::table('orden_items')->where('orden_id', $id)->where('producto_id', $producto_id)->first();
         if (!$item_row)
             return response()->json(['error' => true, 'message' => 'Ese producto no está en la orden']);
-        if ($item_row->estado === 'entregado')
+        if ($item_row->estado === Orden::ESTADO_ENTREGADA)
             return response()->json(['error' => true, 'message' => 'Producto entregado']);
 
         if ($cantidad_cancelar > $item_row->cantidad) {
@@ -650,11 +699,29 @@ class OrdenController extends Controller
         if (!$orden)
             return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
 
+        // Evitar bucles: Si ya está pagada o cancelada, no permitir reabrirla como "por_pagar"
+        if (in_array($orden->estado, ['completada', 'cancelada', 'cancelado'])) {
+            return response()->json(['error' => true, 'message' => 'La orden ya está finalizada y no puede cerrarse de nuevo.']);
+        }
+
         if (!$this->isAdmin($user) && $orden->mesero_id !== $user->id) {
             return response()->json(['error' => true, 'message' => 'Sin permiso']);
         }
 
-        DB::table('ordenes')->where('id', $id)->update(['estado' => 'por_pagar']);
+        // Regla: No se puede cerrar cuenta si hay productos pendientes de preparar o preparación
+        $pendientes = DB::table('orden_items')
+            ->where('orden_id', $id)
+            ->whereIn('estado', [Orden::ESTADO_ENVIADA, Orden::ESTADO_PREPARACION, 'preparando', Orden::ESTADO_LISTA])
+            ->count();
+
+        if ($pendientes > 0) {
+            return response()->json([
+                'error' => true,
+                'message' => 'No se puede cerrar la cuenta. Hay ' . $pendientes . ' producto(s) que aún no han sido entregados.'
+            ]);
+        }
+
+        DB::table('ordenes')->where('id', $id)->update(['estado' => Orden::ESTADO_POR_PAGAR]);
         return response()->json(['error' => false, 'message' => 'Cuenta cerrada y lista para cobrar']);
     }
 
@@ -795,8 +862,14 @@ class OrdenController extends Controller
         if (!$orden)
             return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
 
-        DB::table('ordenes')->where('id', $id)->update(['estado' => 'completada']);
+        if ($orden->estado === Orden::ESTADO_COMPLETADA) {
+            return response()->json(['error' => false, 'message' => 'La orden ya estaba completada']);
+        }
+
+        DB::table('ordenes')->where('id', $id)->update(['estado' => Orden::ESTADO_COMPLETADA]);
         $this->liberarMesa($orden->mesa);
+
+        $this->logActividad($request->user()->id ?? 0, "Completó orden $id", ['orden_id' => $id]);
 
         return response()->json(['error' => false, 'message' => 'Orden completada y mesa liberada']);
     }
@@ -804,7 +877,12 @@ class OrdenController extends Controller
     // POST /api/ordenes/{id}/generar-precuenta
     public function generarPrecuenta(Request $request, $id)
     {
-        $orden = DB::table('ordenes')->where('id', $id)->first();
+        $orden = DB::table('ordenes')
+            ->leftJoin('usuarios', 'ordenes.mesero_id', '=', 'usuarios.id')
+            ->select('ordenes.*', 'usuarios.usuario as mesero')
+            ->where('ordenes.id', $id)
+            ->first();
+
         if (!$orden)
             return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
 
@@ -813,6 +891,9 @@ class OrdenController extends Controller
             ->leftJoin('productos as p', 'oi.producto_id', '=', 'p.id')
             ->select(
                 'oi.cantidad',
+                'oi.producto_id',
+                'oi.nombre_libre',
+                'p.nombre as nombre_producto',
                 DB::raw('COALESCE(oi.precio_libre, oi.precio_unitario, p.precio) as precio_final')
             )
             ->where('oi.orden_id', $id)
@@ -820,8 +901,15 @@ class OrdenController extends Controller
             ->get();
 
         $subtotal = 0;
+        $items_array = [];
         foreach ($items as $it) {
-            $subtotal += ((float) $it->precio_final * (int) $it->cantidad);
+            $precio = (float) $it->precio_final;
+            $subtotal += ($precio * (int) $it->cantidad);
+            $items_array[] = [
+                'cantidad' => $it->cantidad,
+                'nombre_producto' => $it->nombre_libre ?: $it->nombre_producto,
+                'precio' => $precio
+            ];
         }
 
         DB::table('ordenes')->where('id', $id)->update([
@@ -833,7 +921,15 @@ class OrdenController extends Controller
         return response()->json([
             'error' => false, 
             'message' => 'Precuenta generada con éxito.',
-            'subtotal' => $subtotal
+            'orden' => [
+                'id' => $id,
+                'mesa' => $orden->mesa,
+                'mesero' => $orden->mesero,
+                'created_at' => $orden->fecha,
+                'subtotal' => $subtotal,
+                'total' => $subtotal,
+                'items' => $items_array
+            ]
         ]);
     }
 
@@ -934,11 +1030,11 @@ class OrdenController extends Controller
         if (!$producto_id)
             return response()->json(['error' => true, 'message' => 'IDs requeridos']);
 
-        DB::table('orden_items')->where('orden_id', $id)->where('producto_id', $producto_id)->where('estado', 'listo')->update(['estado' => 'entregado']);
+        DB::table('orden_items')->where('orden_id', $id)->where('producto_id', $producto_id)->where('estado', Orden::ESTADO_LISTA)->update(['estado' => Orden::ESTADO_ENTREGADA]);
 
-        $pendientes = DB::table('orden_items')->where('orden_id', $id)->whereNotIn('estado', ['entregado', 'cancelado'])->count();
+        $pendientes = DB::table('orden_items')->where('orden_id', $id)->whereNotIn('estado', [Orden::ESTADO_ENTREGADA, 'cancelado', Orden::ESTADO_CANCELADA])->count();
         if ($pendientes === 0) {
-            DB::table('ordenes')->where('id', $id)->update(['estado' => 'entregado']);
+            DB::table('ordenes')->where('id', $id)->update(['estado' => Orden::ESTADO_ENTREGADA]);
             return response()->json(['error' => false, 'message' => 'Producto entregado. Orden completa entregada.', 'orden_entregada' => true]);
         }
         return response()->json(['error' => false, 'message' => 'Producto marcado como entregado.', 'orden_entregada' => false]);
@@ -947,11 +1043,11 @@ class OrdenController extends Controller
     // POST /api/ordenes/{id}/entregar-todo
     public function entregarTodo(Request $request, $id)
     {
-        DB::table('orden_items')->where('orden_id', $id)->where('estado', 'listo')->update(['estado' => 'entregado']);
+        DB::table('orden_items')->where('orden_id', $id)->where('estado', Orden::ESTADO_LISTA)->update(['estado' => Orden::ESTADO_ENTREGADA]);
 
-        $pendientes = DB::table('orden_items')->where('orden_id', $id)->whereNotIn('estado', ['entregado', 'cancelado'])->count();
+        $pendientes = DB::table('orden_items')->where('orden_id', $id)->whereNotIn('estado', [Orden::ESTADO_ENTREGADA, 'cancelado', Orden::ESTADO_CANCELADA])->count();
         if ($pendientes === 0) {
-            DB::table('ordenes')->where('id', $id)->update(['estado' => 'entregado']);
+            DB::table('ordenes')->where('id', $id)->update(['estado' => Orden::ESTADO_ENTREGADA]);
         }
         return response()->json(['error' => false, 'message' => 'Todos los productos listos fueron marcados como entregados.']);
     }
@@ -993,7 +1089,28 @@ class OrdenController extends Controller
             $check_res = DB::table('reservaciones')->where('mesa_id', $m->id)->where('estado', 'pendiente')->whereDate('fecha', Carbon::today())->exists();
             $nuevo_estado = $check_res ? 'reservada' : 'libre';
 
-            $negocio = DB::table('negocio')->first();
+        $m = DB::table('mesas')
+            ->where('numero', $num_principal)
+            ->whereNull('mesa_padre_id')  // Asegurarse de encontrar el padre, no una hija
+            ->first();
+
+        if (!$m) {
+            // Fallback: buscar sin restricción de padre (compat. con mesas no agrupadas)
+            $m = DB::table('mesas')->where('numero', $num_principal)->first();
+        }
+
+        if ($m) {
+            // Verificar reservaciones pendientes
+            $check_res = DB::table('reservaciones')
+                ->where('mesa_id', $m->id)
+                ->where('estado', 'pendiente')
+                ->whereDate('fecha', Carbon::today())
+                ->exists();
+
+            $nuevo_estado = $check_res ? Mesa::ESTADO_RESERVADA : Mesa::ESTADO_LIBRE;
+
+            // Obtener configuración del negocio para saber si es dinámica
+            $negocio = DB::table('negocio')->where('id', 1)->first() ?: DB::table('negocio')->first();
             $esDinamica = $negocio && isset($negocio->tipo_asignacion_mesas) && $negocio->tipo_asignacion_mesas === 'dinamica';
 
             $updateData = ['estado' => $nuevo_estado];
@@ -1002,11 +1119,10 @@ class OrdenController extends Controller
                 $updateData['mesero_id'] = null;
                 $updateData['mesa_padre_id'] = null;
 
-                // Liberar también las mesas "hijas" vinculadas a esta (si las hay)
                 DB::table('mesas')
                     ->where('mesa_padre_id', $m->id)
                     ->update([
-                        'estado' => 'libre',
+                        'estado' => Mesa::ESTADO_LIBRE,
                         'mesero_id' => null,
                         'mesa_padre_id' => null
                     ]);
@@ -1014,8 +1130,12 @@ class OrdenController extends Controller
 
             DB::table('mesas')->where('id', $m->id)->update($updateData);
 
-            DB::table('reservaciones')->where('mesa_id', $m->id)->where('estado', 'completada')
-                ->whereDate('fecha', Carbon::today())->whereNull('hora_salida')
+            // Cerrar reservaciones completadas (walk-ins)
+            DB::table('reservaciones')
+                ->where('mesa_id', $m->id)
+                ->where('estado', 'completada')
+                ->whereDate('fecha', Carbon::today())
+                ->whereNull('hora_salida')
                 ->update(['hora_salida' => Carbon::now()]);
         }
     }

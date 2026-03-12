@@ -123,7 +123,8 @@ Route::middleware('jwt')->group(function () {
     Route::get('/caja/facturacion', [CajaController::class, 'getFacturacion']);
     Route::post('/caja/facturacion', [CajaController::class, 'guardarFacturacion']);
     Route::post('/caja/toggle-qr', [CajaController::class, 'toggleQR']);
-    Route::post('/caja/revalidar-admin', [CajaController::class, 'revalidarAdmin']);
+    Route::post('/caja/revalidar-admin', [CajaController::class, 'revalidarAdmin'])
+        ->middleware('throttle:5,1');  // L-05: Max 5 intentos por minuto
 
     // ── Configuracion ────────────────────────────────────────────────────────
     Route::get('/negocio', [ConfiguracionController::class, 'getNegocio']);

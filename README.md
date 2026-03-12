@@ -83,11 +83,7 @@ Este proyecto incluye un `docker-compose.yml` que levanta el Backend, la Base de
 docker compose up -d
 
 
-docker exec pos_backend_laravel php artisan migrate
-docker compose exec backend php artisan migrate
-docker exec -it pos_backend_laravel php artisan migrate
-docker exec pos_backend_laravel php artisan db:seed
-docker exec pos_backend_laravel php artisan migrate:status
+
 docker exec pos_backend_laravel php artisan migrate:fresh --seed
 
 
