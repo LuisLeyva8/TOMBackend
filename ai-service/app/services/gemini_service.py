@@ -1,50 +1,35 @@
 """
 services/gemini_service.py
 Servicio central que maneja TODA la comunicación con Gemini API.
-Versión 2 con Google Search grounding para búsqueda de eventos en tiempo real.
+Versión 3 — Migrado a google-genai SDK (google.generativeai deprecado).
 """
 import logging
 import json
-import google.generativeai as genai
-from google.generativeai import types
+from google import genai
+from google.genai import types
 from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-# Configuración única al importar el módulo
-genai.configure(api_key=settings.GEMINI_API_KEY)
-
-SYSTEM_RESTAURANT = (
-    "Eres un asesor experto en gestión de restaurantes, bares y negocios de comida en México. "
-    "Siempre respondes en español, de forma concisa y altamente accionable. "
-    "Priorizas ideas que generen ventas inmediatas y reduzcan pérdidas. "
-    "Si no tienes datos suficientes, indicas qué información adicional necesitarías."
-)
+# Cliente único del SDK nuevo
+_client = genai.Client(api_key=settings.GEMINI_API_KEY)
 
 
-def _model_no_search() -> genai.GenerativeModel:
-    """Modelo sin Google Search (para respuestas rápidas con datos ya provistos)."""
-    return genai.GenerativeModel(
-        model_name=settings.GEMINI_MODEL,
-        system_instruction=SYSTEM_RESTAURANT,
+def _generate(prompt: str, temperature: float = 0.7, use_search: bool = False) -> str:
+    """Genera texto con Gemini usando el nuevo SDK google-genai."""
+    tools = None
+    if use_search:
+        tools = [types.Tool(google_search=types.GoogleSearch())]
+    config = types.GenerateContentConfig(
+        temperature=temperature,
+        tools=tools,
     )
-
-
-def _model_with_search() -> genai.GenerativeModel:
-    """
-    Modelo con Google Search grounding (para buscar eventos, festividades, partidos).
-    Requiere gemini-2.0-flash o superior.
-    """
-    model_name = settings.GEMINI_MODEL
-    # gemini-pro no soporta search, forzamos flash si es necesario
-    if "pro" in model_name and "flash" not in model_name:
-        model_name = "gemini-1.5-flash"
-
-    return genai.GenerativeModel(
-        model_name=model_name,
-        system_instruction=SYSTEM_RESTAURANT,
-        tools=[{"google_search": {}}],
+    response = _client.models.generate_content(
+        model=settings.GEMINI_MODEL,
+        contents=prompt,
+        config=config,
     )
+    return response.text.strip()
 
 
 # ─── 1. Predicción de Inventario con búsqueda de eventos ─────────────────────
@@ -101,23 +86,15 @@ Responde de forma clara, con emojis para hacer la lectura rápida. Máximo 200 p
 """
 
     try:
-        model = _model_with_search()
-        response = await model.generate_content_async(
-            prompt,
-            generation_config=types.GenerationConfig(temperature=0.7),
-        )
-        return response.text.strip()
+        return _generate(prompt, temperature=0.7, use_search=True)
     except Exception as e:
         logger.error(f"[GeminiService] analyze_sales_trends error: {e}")
-        # Fallback sin search
         try:
             logger.warning("[GeminiService] Fallback sin Google Search")
-            model_simple = _model_no_search()
-            response2 = await model_simple.generate_content_async(prompt.replace(
+            return _generate(prompt.replace(
                 "PASO 1 — Usa Google Search para buscar:",
                 "PASO 1 — Considera eventos típicos del calendario mexicano:"
-            ))
-            return response2.text.strip()
+            ), temperature=0.7, use_search=False)
         except Exception as e2:
             raise RuntimeError(f"Error al comunicarse con Gemini: {str(e2)}")
 
@@ -174,26 +151,19 @@ Responde ÚNICAMENTE en JSON válido:
 """
 
     try:
-        model = _model_no_search()
-        response = await model.generate_content_async(
-            prompt,
-            generation_config=types.GenerationConfig(temperature=0.4),
-        )
-        text = response.text.strip()
-
+        text = _generate(prompt, temperature=0.4)
         # Limpiar markdown fences
         if "```" in text:
             text = text.split("```")[1]
             if text.startswith("json"):
                 text = text[4:]
-
         parsed = json.loads(text)
         recommendations = parsed.get("recommendations", [])
         pitch = parsed.get("pitch", "")
         return recommendations, pitch
     except json.JSONDecodeError:
         logger.warning("[GeminiService] JSON parse failed on menu recommendations")
-        return [], response.text.strip()
+        return [], text
     except Exception as e:
         logger.error(f"[GeminiService] recommend_menu_items error: {e}")
         raise RuntimeError(f"Error al comunicarse con Gemini: {str(e)}")
@@ -256,18 +226,11 @@ Genera mínimo 5 y máximo 10 daily_specials con nombres creativos y descripcion
 """
 
     try:
-        model = _model_no_search()
-        response = await model.generate_content_async(
-            prompt,
-            generation_config=types.GenerationConfig(temperature=0.6),
-        )
-        text = response.text.strip()
-
+        text = _generate(prompt, temperature=0.6)
         if "```" in text:
             text = text.split("```")[1]
             if text.startswith("json"):
                 text = text[4:]
-
         parsed = json.loads(text)
         return {
             "alert": parsed.get("alert", ""),
@@ -279,7 +242,7 @@ Genera mínimo 5 y máximo 10 daily_specials con nombres creativos y descripcion
     except json.JSONDecodeError:
         logger.warning("[GeminiService] JSON parse failed on waste detection")
         return {
-            "alert": response.text.strip(),
+            "alert": text,
             "urgency": "media",
             "promotions": [],
             "daily_specials": [],

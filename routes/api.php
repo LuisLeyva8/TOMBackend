@@ -14,6 +14,7 @@ use App\Http\Controllers\CajaController;
 use App\Http\Controllers\InventarioController;
 use App\Http\Controllers\RendimientoController;
 use App\Http\Controllers\ConfiguracionController;
+use App\Http\Controllers\PromocionController;
 
 /* |============================================================================= | ServiCore — routes/api.php | | Equivalencias exactas: |   POST /api/login              ← /api/login_angular.php |   GET  /api/logout             ← /logout.php |   GET  /api/dashboard/stats    ← /api/get_dashboard_stats.php |   GET  /api/ordenes            ← /api/get_ordenes.php |   GET  /api/mesero/mesas       ← /api/mesero.php?action=get_mesas |   GET  /api/mesero/productos   ← /api/mesero.php?action=get_productos |   ... |============================================================================= */
 
@@ -45,6 +46,7 @@ Route::middleware('jwt')->group(function () {
             Route::get('/mesas/disponibles', [MesaController::class, 'getDisponibles']);
             Route::post('/abrir-mesa', [MesaController::class, 'abrirMesa']);
             Route::post('/cambiar-mesa', [MesaController::class, 'cambiarMesa']);
+            Route::get('/promociones', [PromocionController::class, 'meseroIndex']);
         }
     );
 
@@ -54,9 +56,12 @@ Route::middleware('jwt')->group(function () {
     Route::post('/ordenes/{id}/cancelar', [OrdenController::class, 'cancelar']);
     Route::post('/ordenes/{id}/completar', [OrdenController::class, 'completar']);
     Route::post('/ordenes/{id}/agregar-items', [OrdenController::class, 'agregarItems']);
+    Route::post('/ordenes/{id}/generar-precuenta', [OrdenController::class, 'generarPrecuenta']);
+    Route::post('/ordenes/{id}/capturar-pago', [OrdenController::class, 'capturarPago']);
     Route::post('/ordenes/{id}/cobrar', [OrdenController::class, 'cobrar']);
     Route::post('/ordenes/{id}/cancelar-item', [OrdenController::class, 'cancelarItem']);
     Route::post('/ordenes/{id}/cerrar-cuenta', [OrdenController::class, 'cerrarCuenta']);
+    Route::post('/ordenes/{id}/dividir-cuenta', [OrdenController::class, 'dividirCuenta']);
     Route::post('/ordenes/{id}/entregar-item', [OrdenController::class, 'entregarItem']);
     Route::post('/ordenes/{id}/entregar-todo', [OrdenController::class, 'entregarTodo']);
     Route::post('/ordenes/{id}/acusar-notificacion', [OrdenController::class, 'acusarNotificacion']);
@@ -107,6 +112,8 @@ Route::middleware('jwt')->group(function () {
     Route::get('/cocina', [CocinaController::class, 'getData']);
     Route::post('/cocina/estado', [CocinaController::class, 'actualizarEstado']);
     Route::post('/cocina/rechazar-item', [CocinaController::class, 'rechazarItem']);
+    Route::post('/cocina/marcar-items', [CocinaController::class, 'marcarItems']);
+    Route::post('/cocina/revertir-item', [CocinaController::class, 'revertirItem']);
 
     // ── Caja / Cajero ─────────────────────────────────────────────────────────
     Route::get('/caja', [CajaController::class, 'getData']);
@@ -133,6 +140,14 @@ Route::middleware('jwt')->group(function () {
     Route::put('/inventario/{id}', [InventarioController::class, 'actualizar']);
     Route::delete('/inventario/{id}', [InventarioController::class, 'eliminar']);
     Route::patch('/inventario/movimiento', [InventarioController::class, 'registrarMovimiento']);
+
+    // ── Promociones ───────────────────────────────────────────────────────────
+    Route::get('/promociones', [PromocionController::class, 'index']);
+    Route::post('/promociones', [PromocionController::class, 'crear']);
+    Route::post('/promociones/{id}', [PromocionController::class, 'actualizar']);
+    Route::post('/promociones/{id}/aprobar', [PromocionController::class, 'aprobar']);
+    Route::post('/promociones/{id}/toggle-visible', [PromocionController::class, 'toggleVisible']);
+    Route::delete('/promociones/{id}', [PromocionController::class, 'eliminar']);
 });
 
 

@@ -58,8 +58,8 @@ class CocinaController extends Controller
                 false => DB::table('orden_items as oi')
                     ->join('productos as p', 'oi.producto_id', '=', 'p.id')
                     ->whereIn('oi.orden_id', $ordenIds)
-                    ->whereNotIn('oi.estado', ['cancelado', 'entregado', 'listo'])
-                    ->select('oi.id as item_id', 'oi.orden_id', 'p.id as producto_id', 'oi.cantidad', 'p.nombre', 'p.precio')
+                    ->whereNotIn('oi.estado', ['cancelado', 'entregado'])
+                    ->select('oi.id as item_id', 'oi.orden_id', 'p.id as producto_id', 'oi.cantidad', 'p.nombre', 'p.precio', 'oi.estado as item_estado')
                     ->get()
                     ->groupBy('orden_id')
             };
@@ -191,6 +191,100 @@ class CocinaController extends Controller
 
             DB::commit();
             return response()->json(['error' => false, 'message' => "Se notificó al mesero y se canceló el producto ({$producto->nombre})"]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json(['error' => true, 'message' => 'Error: ' . $e->getMessage()], 500);
+        }
+    }
+    // POST /api/cocina/revertir-item
+    public function revertirItem(Request $request)
+    {
+        $orden_id = (int)$request->input('orden_id');
+        $item_id = (int)$request->input('item_id');
+
+        if (!$orden_id || !$item_id) {
+            return response()->json(['error' => true, 'message' => 'Parámetros incompletos'], 400);
+        }
+
+        try {
+            DB::table('orden_items')
+                ->where('id', $item_id)
+                ->where('orden_id', $orden_id)
+                ->update(['estado' => 'preparacion']);
+
+            return response()->json(['error' => false, 'message' => 'El platillo regresó a estado de preparación']);
+        } catch (\Exception $e) {
+            return response()->json(['error' => true, 'message' => 'Error: ' . $e->getMessage()], 500);
+        }
+    }
+
+    // POST /api/cocina/marcar-items
+    public function marcarItems(Request $request)
+    {
+        $orden_id = (int)$request->input('orden_id');
+        $item_ids = $request->input('item_ids', []);
+
+        if (!$orden_id || empty($item_ids)) {
+            return response()->json(['error' => true, 'message' => 'Parámetros incompletos'], 400);
+        }
+
+        DB::beginTransaction();
+        try {
+            $orden = DB::table('ordenes')->where('id', $orden_id)->lockForUpdate()->first();
+            if (!$orden) throw new \Exception("Orden no encontrada");
+
+            // Solo marcamos los items que estén en estado pendiente o preparacion
+            $items = DB::table('orden_items')
+                ->where('orden_id', $orden_id)
+                ->whereIn('id', $item_ids)
+                ->whereNotIn('estado', ['listo', 'entregado', 'cancelado'])
+                ->get();
+
+            if ($items->isEmpty()) {
+                throw new \Exception("Los productos ya fueron procesados o no existen");
+            }
+
+            // Actualizamos estado a listo
+            DB::table('orden_items')
+                ->whereIn('id', $items->pluck('id')->toArray())
+                ->update(['estado' => 'listo']);
+
+            // Armamos la notificación para el mesero
+            $productos_nombres = [];
+            foreach ($items as $item) {
+                if ($item->producto_id) {
+                    $prod_nombre = DB::table('productos')->where('id', $item->producto_id)->value('nombre');
+                    if ($prod_nombre) $productos_nombres[] = "{$item->cantidad}x {$prod_nombre}";
+                } else if ($item->nombre_libre) {
+                    $productos_nombres[] = "{$item->cantidad}x {$item->nombre_libre}";
+                }
+            }
+            
+            $lista_str = implode(', ', $productos_nombres);
+            $texto_noti = "\n[LISTO] ¡Platillos Listos! $lista_str";
+
+            // Agregamos el texto al inicio de los comentarios para que el mesero reciba la notificación visual
+            $nuevos_comentarios = trim($texto_noti . "\n" . ($orden->comentarios ?? ''));
+
+            DB::table('ordenes')
+                ->where('id', $orden_id)
+                ->update(['comentarios' => $nuevos_comentarios]);
+
+            // Revisamos si TODOS los items de la orden ya están listos o entregados
+            $pendientes = DB::table('orden_items')
+                ->where('orden_id', $orden_id)
+                ->whereNotIn('estado', ['listo', 'entregado', 'cancelado'])
+                ->count();
+                
+            if ($pendientes === 0 && in_array($orden->estado, ['pendiente', 'preparacion'])) {
+                DB::table('ordenes')->where('id', $orden_id)->update(['estado' => 'listo']);
+            }
+
+            DB::commit();
+            return response()->json([
+                'error' => false, 
+                'message' => 'Se notificó al mesero y se marcaron los platillos como listos'
+            ]);
         } catch (\Exception $e) {
             DB::rollBack();
             return response()->json(['error' => true, 'message' => 'Error: ' . $e->getMessage()], 500);

@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import inventory_ai, menu_ai, waste_ai
+from app.routers import inventory_ai, menu_ai, waste_ai, image_ai
 
 # ─── Logging ────────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -41,6 +41,7 @@ app.add_middleware(
 app.include_router(inventory_ai.router)
 app.include_router(menu_ai.router)
 app.include_router(waste_ai.router)
+app.include_router(image_ai.router)
 
 
 # ─── Health check ────────────────────────────────────────────────────────────
@@ -65,6 +66,7 @@ async def root():
             "inventory_prediction": "POST /api/ai/predict-inventory",
             "menu_recommendations": "POST /api/ai/menu-recommendations",
             "waste_alerts":         "POST /api/ai/waste-alerts",
+            "image_enhancement":    "POST /api/ai/enhance-image",
         },
         "docs": "/docs",
     }

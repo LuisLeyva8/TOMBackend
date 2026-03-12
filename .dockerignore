@@ -24,3 +24,4 @@ node_modules/
 *.tmp
 *.map
 public/test.php
+public/storage
