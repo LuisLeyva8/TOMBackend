@@ -14,6 +14,7 @@ use App\Http\Controllers\CajaController;
 use App\Http\Controllers\InventarioController;
 use App\Http\Controllers\RendimientoController;
 use App\Http\Controllers\ConfiguracionController;
+use App\Http\Controllers\ChefSuggestionController;
 
 /* |============================================================================= | ServiCore — routes/api.php | | Equivalencias exactas: |   POST /api/login              ← /api/login_angular.php |   GET  /api/logout             ← /logout.php |   GET  /api/dashboard/stats    ← /api/get_dashboard_stats.php |   GET  /api/ordenes            ← /api/get_ordenes.php |   GET  /api/mesero/mesas       ← /api/mesero.php?action=get_mesas |   GET  /api/mesero/productos   ← /api/mesero.php?action=get_productos |   ... |============================================================================= */
 
@@ -136,6 +137,12 @@ Route::middleware('jwt')->group(function () {
     Route::put('/inventario/{id}', [InventarioController::class, 'actualizar']);
     Route::delete('/inventario/{id}', [InventarioController::class, 'eliminar']);
     Route::patch('/inventario/movimiento', [InventarioController::class, 'registrarMovimiento']);
+
+    // ── Sugerencias del Chef ──────────────────────────────────────────────────
+    Route::get('/suggestions', [ChefSuggestionController::class, 'index']);
+    Route::post('/suggestions', [ChefSuggestionController::class, 'store']);
+    Route::post('/suggestions/{id}/accept', [ChefSuggestionController::class, 'accept']);
+    Route::post('/suggestions/{id}/reject', [ChefSuggestionController::class, 'reject']);
 });
 
 

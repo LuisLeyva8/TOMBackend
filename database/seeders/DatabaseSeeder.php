@@ -15,6 +15,7 @@ class DatabaseSeeder extends Seeder
             CategoriasSeeder::class , // Roles (1=Admin, 2=Mesero, 3=Cocinero, 4=Cajero)
             UsuariosSeeder::class , // 4 usuarios con password hasheado
             DatosDemoSeeder::class , // 10 mesas + 16 productos del menú + 15 inventario
+            ChefSuggestionSeeder::class , // Sugerencias iniciales del chef
         ]);
 
         $this->command->info('');
