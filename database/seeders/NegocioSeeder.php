@@ -13,6 +13,7 @@ class NegocioSeeder extends Seeder
             ['id' => 1],
             [
                 'nombre' => 'Mi Restaurante',
+                'slug' => 'mi-restaurante',
                 'direccion' => 'Av. Principal #123',
                 'telefono' => '555-0123',
                 'email' => 'contacto@mirestaurante.com',

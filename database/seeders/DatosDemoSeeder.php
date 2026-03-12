@@ -76,7 +76,7 @@ class DatosDemoSeeder extends Seeder
 
             DB::table('productos')->updateOrInsert(
                 ['nombre' => $prod['nombre']],
-                array_merge($prod, ['fecha_creacion' => now(), 'imagen' => $imagenBase64])
+                array_merge($prod, ['fecha_creacion' => now(), 'imagen' => $imagenBase64, 'show_in_menu' => 1])
             );
         }
 
