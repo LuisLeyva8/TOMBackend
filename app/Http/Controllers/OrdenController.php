@@ -231,9 +231,61 @@ class OrdenController extends Controller
             $mesasFinales[$key] = $m;
         }
 
+        // ── Subcuentas virtuales ─────────────────────────────────────────────
+        // Buscar órdenes con mesa tipo "2A", "3B", etc. (sub-cuentas) que no pertenezcan a una mesa física
+        $mesasFisicasNums = array_column($mesasFinales, 'numeroOriginal');
+        $mesasPadresAOcultar = [];
+        
+        foreach ($ord_res as $r) {
+            // Detectar patrón: número seguido de letras ("2A", "10B", etc.)
+            if (preg_match('/^(\d+)([A-Z]+)$/i', (string)$r->mesa, $matches)) {
+                $mesasPadresAOcultar[] = $matches[1]; // Guardamos el número de la mesa principal (ej: 2)
+                
+                // Solo incluir si el mesero es el dueño de la orden (o es admin/caja)
+                if (!$this->isAdmin($user) && !$this->isCaja($user)) {
+                    $ordenMes = DB::table('ordenes')->where('id', $r->orden_id)->value('mesero_id');
+                    if ($ordenMes != $user->id) continue;
+                }
+                // No agregar duplicados
+                $alreadyIn = false;
+                foreach ($mesasFinales as $mf) { if (($mf['numeroOriginal'] ?? '') === (string)$r->mesa) { $alreadyIn = true; break; } }
+                if ($alreadyIn) continue;
+
+                $mesasFinales[] = [
+                    'id'             => null,
+                    'numero'         => (string)$r->mesa,
+                    'numeroOriginal' => (string)$r->mesa,
+                    'estado'         => 'ocupada',
+                    'capacidad'      => 0,
+                    'mesero_id'      => null,
+                    'mesa_padre_id'  => null,
+                    'es_subcuenta'   => true,
+                    'orden_activa'   => [
+                        'orden_id'    => (int)$r->orden_id,
+                        'estado'      => $r->estado,
+                        'total'       => (float)$r->total,
+                        'fecha'       => $r->fecha,
+                        'comentarios' => $r->comentarios ?? '',
+                        'items_listos'=> (int)($r->items_listos ?? 0),
+                    ],
+                ];
+            }
+        }
+
+        // Filtramos las mesas principales que fueron divididas para que ya no aparezcan
+        if (!empty($mesasPadresAOcultar)) {
+            $mesasFinales = array_filter($mesasFinales, function($m) use ($mesasPadresAOcultar) {
+                // Ocultar si es una mesa física cuyo número base corresponde a una subcuenta activa
+                if ($m['id'] !== null && in_array($m['numeroOriginal'], $mesasPadresAOcultar)) {
+                    return false;
+                }
+                return true;
+            });
+        }
+
         return response()->json([
             'error' => false,
-            'mesas' => $mesasFinales,
+            'mesas' => array_values($mesasFinales),
             'tipo_asignacion' => $tipo_asignacion
         ]);
     }
@@ -328,8 +380,16 @@ class OrdenController extends Controller
         }
 
         $items = DB::table('orden_items as oi')
-            ->join('productos as p', 'oi.producto_id', '=', 'p.id')
-            ->select('oi.producto_id', 'oi.cantidad', 'oi.estado as item_estado', 'p.nombre', 'p.precio')
+            ->leftJoin('productos as p', 'oi.producto_id', '=', 'p.id')
+            ->select(
+                'oi.id',
+                'oi.producto_id',
+                'oi.promo_id',
+                'oi.cantidad',
+                'oi.estado as item_estado',
+                DB::raw('COALESCE(oi.nombre_libre, p.nombre) as nombre'),
+                DB::raw('COALESCE(oi.precio_libre, p.precio) as precio')
+            )
             ->where('oi.orden_id', $id)
             ->get();
 
@@ -339,11 +399,13 @@ class OrdenController extends Controller
             $sub = (float) $it->precio * (int) $it->cantidad;
             $total_recalc += $sub;
             $itemsArr[] = [
-                'producto_id' => (int) $it->producto_id,
-                'cantidad' => (int) $it->cantidad,
-                'nombre' => $it->nombre,
-                'precio' => (float) $it->precio,
-                'subtotal' => $sub,
+                'item_id'    => (int) $it->id, // Real `id` in `orden_items` table
+                'producto_id' => $it->producto_id ? (int) $it->producto_id : null,
+                'promo_id'   => $it->promo_id ? (int) $it->promo_id : null,
+                'cantidad'   => (int) $it->cantidad,
+                'nombre'     => $it->nombre,
+                'precio'     => (float) $it->precio,
+                'subtotal'   => $sub,
                 'item_estado' => $it->item_estado,
             ];
         }
@@ -394,19 +456,34 @@ class OrdenController extends Controller
         $items_validos = [];
 
         foreach ($items as $item) {
-            $pid = (int) ($item['producto_id'] ?? 0);
             $cant = (int) ($item['cantidad'] ?? 0);
-            if ($pid <= 0 || $cant <= 0)
+            if ($cant <= 0) continue;
+
+            // Promo item
+            if (!empty($item['promo_id'])) {
+                $promo = DB::table('promociones')->where('id', $item['promo_id'])->where('estado', 'aprobada')->first();
+                if ($promo) {
+                    $precio = (float) ($promo->precio_especial ?? 0);
+                    $total += $precio * $cant;
+                    $items_validos[] = [
+                        'producto_id' => null,
+                        'promo_id'    => (int) $item['promo_id'],
+                        'nombre_libre'=> $promo->titulo,
+                        'precio_libre'=> $precio,
+                        'cantidad'    => $cant,
+                    ];
+                }
                 continue;
+            }
+
+            // Regular product item
+            $pid = (int) ($item['producto_id'] ?? 0);
+            if ($pid <= 0) continue;
 
             $prod = DB::table('productos')->where('id', $pid)->where('habilitado', 1)->first();
             if ($prod) {
                 $total += (float) $prod->precio * $cant;
-                $items_validos[] = [
-                    'producto_id' => $pid,
-                    'cantidad' => $cant,
-                    'precio_unitario' => (float) $prod->precio,  // M-06: guardar precio histórico
-                ];
+                $items_validos[] = ['producto_id' => $pid, 'promo_id' => null, 'nombre_libre' => null, 'precio_libre' => null, 'cantidad' => $cant];
             }
         }
 
@@ -417,21 +494,23 @@ class OrdenController extends Controller
         DB::beginTransaction();
         try {
             $orden_id = DB::table('ordenes')->insertGetId([
-                'mesero_id' => $user->id,
-                'mesa' => $mesa,
+                'mesero_id'   => $user->id,
+                'mesa'        => $mesa,
                 'comentarios' => $comentarios,
-                'estado' => Orden::ESTADO_ENVIADA,
-                'fecha' => Carbon::now(),
-                'total' => $total
+                'estado'      => 'pendiente',
+                'fecha'       => Carbon::now(),
+                'total'       => $total
             ]);
 
             foreach ($items_validos as $iv) {
                 DB::table('orden_items')->insert([
-                    'orden_id' => $orden_id,
+                    'orden_id'    => $orden_id,
                     'producto_id' => $iv['producto_id'],
-                    'cantidad' => $iv['cantidad'],
-                    'precio_unitario' => $iv['precio_unitario'],  // M-06: precio histórico
-                    'estado' => Orden::ESTADO_ENVIADA
+                    'promo_id'    => $iv['promo_id'],
+                    'nombre_libre'=> $iv['nombre_libre'],
+                    'precio_libre'=> $iv['precio_libre'],
+                    'cantidad'    => $iv['cantidad'],
+                    'estado'      => 'pendiente'
                 ]);
             }
 
@@ -473,27 +552,49 @@ class OrdenController extends Controller
 
         $total_adicional = 0;
         foreach ($items as $item) {
-            $pid = (int) ($item['producto_id'] ?? 0);
             $cant = (int) ($item['cantidad'] ?? 0);
+            if ($cant <= 0) continue;
 
-            // M-07: Solo productos habilitados
-            $prod = DB::table('productos')->where('id', $pid)->where('habilitado', 1)->first();
+            // Promo item
+            if (!empty($item['promo_id'])) {
+                $promo = DB::table('promociones')->where('id', $item['promo_id'])->where('estado', 'aprobada')->first();
+                if ($promo) {
+                    $precio = (float) ($promo->precio_especial ?? 0);
+                    $total_adicional += $precio * $cant;
+                    DB::table('orden_items')->insert([
+                        'orden_id'    => $id,
+                        'producto_id' => null,
+                        'promo_id'    => (int) $item['promo_id'],
+                        'nombre_libre'=> $promo->titulo,
+                        'precio_libre'=> $precio,
+                        'cantidad'    => $cant,
+                        'estado'      => 'pendiente'
+                    ]);
+                }
+                continue;
+            }
+
+            // Regular product item
+            $pid = (int) ($item['producto_id'] ?? 0);
+            $prod = DB::table('productos')->where('id', $pid)->first();
             if ($prod) {
                 $precio = (float) $prod->precio;
                 $total_adicional += $precio * $cant;
                 DB::table('orden_items')->insert([
-                    'orden_id' => $id,
+                    'orden_id'    => $id,
                     'producto_id' => $pid,
-                    'cantidad' => $cant,
-                    'precio_unitario' => $precio,  // M-06: guardar precio histórico
-                    'estado' => Orden::ESTADO_ENVIADA
+                    'promo_id'    => null,
+                    'nombre_libre'=> null,
+                    'precio_libre'=> null,
+                    'cantidad'    => $cant,
+                    'estado'      => 'pendiente'
                 ]);
             }
         }
 
         DB::table('ordenes')->where('id', $id)->update([
-            'total' => DB::raw("total + $total_adicional"),
-            'estado' => Orden::ESTADO_ENVIADA
+            'total'  => DB::raw("total + $total_adicional"),
+            'estado' => 'pendiente'
         ]);
 
         $this->logActividad($request->user()->id ?? 0, "Agregó items a orden $id", ['orden_id' => $id]);
@@ -624,6 +725,136 @@ class OrdenController extends Controller
         return response()->json(['error' => false, 'message' => 'Cuenta cerrada y lista para cobrar']);
     }
 
+    // POST /api/ordenes/{id}/dividir-cuenta
+    public function dividirCuenta(Request $request, $id)
+    {
+        $user = $request->user();
+        $subcuentas = $request->input('subcuentas', []);
+        
+        // $subcuentas = [
+        //   [ 'mesa_sufijo' => 'a', 'items' => [ ['item_id' => 1, 'cantidad' => 1], ... ] ],
+        //   [ 'mesa_sufijo' => 'b', 'items' => [ ... ] ]
+        // ]
+
+        if (!$subcuentas || count($subcuentas) < 2) {
+            return response()->json(['error' => true, 'message' => 'Se requieren al menos 2 subcuentas para dividir']);
+        }
+
+        DB::beginTransaction();
+        try {
+            $ordenOriginal = DB::table('ordenes')->where('id', $id)->lockForUpdate()->first();
+            if (!$ordenOriginal) {
+                throw new \Exception('Orden no encontrada (ID: '.$id.')');
+            }
+            // Solo bloqueamos si ya fue cancelada
+            if ($ordenOriginal->estado === 'cancelada' || $ordenOriginal->estado === 'dividida') {
+                throw new \Exception('La orden no se puede dividir. Estado actual: ' . $ordenOriginal->estado);
+            }
+
+            if (!$this->isAdmin($user) && $ordenOriginal->mesero_id !== $user->id) {
+                throw new \Exception('No tienes permiso para dividir esta cuenta');
+            }
+
+            // Validar que todos los items listados existan en la orden original y sumen las cantidades correctas
+            $itemsOriginales = DB::table('orden_items')->where('orden_id', $id)->get()->keyBy('id');
+            $cantidadesAsignadas = [];
+
+            foreach ($subcuentas as $sc) {
+                foreach ($sc['items'] as $it) {
+                    $item_id = $it['item_id'];
+                    $cant = (int)$it['cantidad'];
+                    if (!isset($cantidadesAsignadas[$item_id])) $cantidadesAsignadas[$item_id] = 0;
+                    $cantidadesAsignadas[$item_id] += $cant;
+                }
+            }
+
+            foreach ($cantidadesAsignadas as $item_id => $totalCant) {
+                if (!isset($itemsOriginales[$item_id])) {
+                    throw new \Exception("Item ID $item_id no pertenece a esta orden");
+                }
+                if ($totalCant > $itemsOriginales[$item_id]->cantidad) {
+                    throw new \Exception("La suma de cantidades para el item ID $item_id excede la cantidad original");
+                }
+            }
+
+            // Crear las sub-órdenes
+            $mesaBase = $ordenOriginal->mesa;
+            // Quitamos sufijos existentes si la mesa ya tenía uno (ej: "2a" -> "2")
+            $mesaBase = preg_replace('/[a-zA-Z]+$/', '', $mesaBase); 
+            
+            $nuevasOrdenesGeneradas = [];
+
+            foreach ($subcuentas as $sc) {
+                $sufijo = strtoupper(trim($sc['mesa_sufijo'])); // A, B, C...
+                $nuevaMesa = $mesaBase . $sufijo;
+
+                // Calcular nuevo total para esta subcuenta basándonos en los items
+                $nuevoTotal = 0;
+
+                // Insertar nueva orden encabezado
+                $nuevaOrdenId = DB::table('ordenes')->insertGetId([
+                    'mesa' => $nuevaMesa,
+                    'mesero_id' => $ordenOriginal->mesero_id,
+                    'total' => 0,
+                    'estado' => 'entregado', // Subcuenta abierta, el mesero la cierra por separado
+                    'comentarios' => "Subcuenta ($sufijo) de mesa #{$id}. " . ($ordenOriginal->comentarios ?? ''),
+                    'fecha' => now()
+                ]);
+
+                foreach ($sc['items'] as $it) {
+                    $item_id = $it['item_id'];
+                    $cant = (int)$it['cantidad'];
+                    if ($cant <= 0) continue;
+
+                    $itemOrig = $itemsOriginales[$item_id];
+                    // precio_unitario is the column name in the DB; fall back to product price if 0
+                    $precioUnidad = (float)($itemOrig->precio_unitario ?? 0);
+                    if ($precioUnidad == 0 && $itemOrig->producto_id) {
+                        $precioUnidad = (float)(DB::table('productos')->where('id', $itemOrig->producto_id)->value('precio') ?? 0);
+                    }
+                    if ($precioUnidad == 0 && isset($itemOrig->precio_libre)) {
+                        $precioUnidad = (float)($itemOrig->precio_libre ?? 0);
+                    }
+                    $submonto = $cant * $precioUnidad;
+                    $nuevoTotal += $submonto;
+
+                    // Insertar el item en la nueva orden
+                    DB::table('orden_items')->insert([
+                        'orden_id'       => $nuevaOrdenId,
+                        'producto_id'    => $itemOrig->producto_id,
+                        'promo_id'       => $itemOrig->promo_id ?? null,
+                        'cantidad'       => $cant,
+                        'precio_unitario'=> $precioUnidad,
+                        'estado'         => $itemOrig->estado,
+                        'nombre_libre'   => $itemOrig->nombre_libre ?? null,
+                        'precio_libre'   => $itemOrig->precio_libre ?? null,
+                    ]);
+                }
+
+                // Actualizamos total real
+                DB::table('ordenes')->where('id', $nuevaOrdenId)->update([
+                    'total' => $nuevoTotal
+                ]);
+
+                $nuevasOrdenesGeneradas[] = $nuevaOrdenId;
+            }
+
+            // Marcamos la orden original como completada (ya se dividió)
+            DB::table('ordenes')->where('id', $id)->update([
+                'estado' => 'completada',
+                'comentarios' => "Cuenta dividida en " . count($nuevasOrdenesGeneradas) . " subcuentas.",
+                'total' => 0
+            ]);
+
+            DB::commit();
+            return response()->json(['error' => false, 'message' => 'Cuenta dividida con éxito', 'nuevas_ordenes' => $nuevasOrdenesGeneradas]);
+
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json(['error' => true, 'message' => 'Error: ' . $e->getMessage()]);
+        }
+    }
+
     // POST /api/ordenes/{id}/completar
     public function completar(Request $request, $id)
     {
@@ -643,33 +874,150 @@ class OrdenController extends Controller
         return response()->json(['error' => false, 'message' => 'Orden completada y mesa liberada']);
     }
 
+    // POST /api/ordenes/{id}/generar-precuenta
+    public function generarPrecuenta(Request $request, $id)
+    {
+        $orden = DB::table('ordenes')
+            ->leftJoin('usuarios', 'ordenes.mesero_id', '=', 'usuarios.id')
+            ->select('ordenes.*', 'usuarios.usuario as mesero')
+            ->where('ordenes.id', $id)
+            ->first();
+
+        if (!$orden)
+            return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
+
+        // Sumar todos los items que NO estén cancelados para calcular el subtotal real
+        $items = DB::table('orden_items as oi')
+            ->leftJoin('productos as p', 'oi.producto_id', '=', 'p.id')
+            ->select(
+                'oi.cantidad',
+                'oi.producto_id',
+                'oi.nombre_libre',
+                'p.nombre as nombre_producto',
+                DB::raw('COALESCE(oi.precio_libre, oi.precio_unitario, p.precio) as precio_final')
+            )
+            ->where('oi.orden_id', $id)
+            ->where('oi.estado', '!=', 'cancelado')
+            ->get();
+
+        $subtotal = 0;
+        $items_array = [];
+        foreach ($items as $it) {
+            $precio = (float) $it->precio_final;
+            $subtotal += ($precio * (int) $it->cantidad);
+            $items_array[] = [
+                'cantidad' => $it->cantidad,
+                'nombre_producto' => $it->nombre_libre ?: $it->nombre_producto,
+                'precio' => $precio
+            ];
+        }
+
+        DB::table('ordenes')->where('id', $id)->update([
+            'estado' => 'precuenta',
+            'subtotal' => $subtotal,
+            'total' => $subtotal // El total por ahora es el subtotal (antes de propina)
+        ]);
+
+        return response()->json([
+            'error' => false, 
+            'message' => 'Precuenta generada con éxito.',
+            'orden' => [
+                'id' => $id,
+                'mesa' => $orden->mesa,
+                'mesero' => $orden->mesero,
+                'created_at' => $orden->fecha,
+                'subtotal' => $subtotal,
+                'total' => $subtotal,
+                'items' => $items_array
+            ]
+        ]);
+    }
+
+    // POST /api/ordenes/{id}/capturar-pago
+    public function capturarPago(Request $request, $id)
+    {
+        $orden = DB::table('ordenes')->where('id', $id)->first();
+        if (!$orden) {
+            return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
+        }
+
+        $propina_monto = (float) $request->input('propina_monto', 0);
+        $propina_porcentaje = $request->input('propina_porcentaje', null); // ej: "10%", "15%", "Otro"
+        $pagos_detalle = $request->input('pagos_detalle', []); // Array clave-monto ej ["efectivo" => 100, "tarjeta" => 50]
+
+        $nuevoTotal = (float) $orden->subtotal + $propina_monto;
+
+        DB::table('ordenes')->where('id', $id)->update([
+            'estado' => 'pago_capturado',
+            'propina_monto' => $propina_monto,
+            'propina_porcentaje' => $propina_porcentaje,
+            'pagos_detalle' => json_encode($pagos_detalle),
+            'total' => $nuevoTotal
+        ]);
+
+        return response()->json([
+            'error' => false,
+            'message' => 'Pago e info de propina capturados. Esperando confirmación en caja.'
+        ]);
+    }
+
     // POST /api/ordenes/{id}/cobrar
     public function cobrar(Request $request, $id)
     {
-        $metodo_pago = $request->input('metodo_pago', 'efectivo');
         $orden = DB::table('ordenes')->where('id', $id)->first();
         if (!$orden)
             return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
 
-        // C-10: Solo se puede cobrar una orden en estado 'por_pagar'
-        if ($orden->estado !== Orden::ESTADO_POR_PAGAR) {
-            if ($orden->estado === Orden::ESTADO_COMPLETADA) {
-                return response()->json(['error' => true, 'message' => 'Esta orden ya ha sido cobrada anteriormente.']);
-            }
-            if (in_array($orden->estado, [Orden::ESTADO_CANCELADA, 'cancelado'])) {
-                return response()->json(['error' => true, 'message' => 'No se puede cobrar una orden cancelada.']);
-            }
-            return response()->json(['error' => true, 'message' => 'La orden aún no ha sido cerrada por el mesero. Estado actual: ' . $orden->estado]);
+        // Extraer los campos de pagos avanzados
+        $subtotal = (float) ($orden->subtotal ?? 0);
+        $propina = (float) ($orden->propina_monto ?? 0);
+        
+        // Si el mesero no capturó pago antes (flujo directo heredado), usamos lo que manda el request
+        $json_pagos = $orden->pagos_detalle ?? '[]';
+        $metodos_pago_array = json_decode($json_pagos, true) ?: [];
+
+        // Si no hay detalle en la BD (ej. el cajero cobra directo sin precuenta), creamos el detalle básico
+        if (empty($metodos_pago_array)) {
+            $metodo_pago_simple = $request->input('metodo_pago', 'efectivo');
+            $metodos_pago_array = [$metodo_pago_simple => (float) $orden->total];
         }
 
+        // Determinar el método de pago principal para la tabla `facturacion` (el de mayor monto)
+        $metodo_principal = 'efectivo';
+        $max_monto = 0;
+        foreach ($metodos_pago_array as $mp => $montoStr) {
+            $monto = (float) $montoStr;
+            if ($monto > $max_monto) {
+                $max_monto = $monto;
+                $metodo_principal = $mp;
+            }
+        }
+
+        // Actualizar tabla facturacion (legado)
         $check_f = DB::table('facturacion')->where('orden_id', $id)->exists();
         if ($check_f) {
-            DB::table('facturacion')->where('orden_id', $id)->update(['metodo_pago' => $metodo_pago]);
+            DB::table('facturacion')->where('orden_id', $id)->update(['metodo_pago' => $metodo_principal]);
         } else {
-            DB::table('facturacion')->insert(['orden_id' => $id, 'metodo_pago' => $metodo_pago]);
+            DB::table('facturacion')->insert(['orden_id' => $id, 'metodo_pago' => $metodo_principal]);
         }
 
-        DB::table('ordenes')->where('id', $id)->update(['estado' => Orden::ESTADO_COMPLETADA]);
+        // Insertar en historial_ordenes
+        $check_h = DB::table('historial_ordenes')->where('orden_id', $id)->exists();
+        if (!$check_h) {
+            DB::table('historial_ordenes')->insert([
+                'orden_id' => $id,
+                'mesa' => $orden->mesa,
+                'mesero_id' => $orden->mesero_id,
+                'total' => $orden->total,
+                'subtotal' => $subtotal,
+                'propina' => $propina,
+                'metodos_pago' => json_encode($metodos_pago_array),
+                'fecha_cierre' => Carbon::now()
+            ]);
+        }
+
+        // Completar orden
+        DB::table('ordenes')->where('id', $id)->update(['estado' => 'completada']);
         $this->liberarMesa($orden->mesa);
 
         return response()->json(['error' => false, 'message' => 'Orden cobrada exitosamente']);
@@ -719,9 +1067,27 @@ class OrdenController extends Controller
     // Helper method
     private function liberarMesa($mesa_num)
     {
-        // C-06: Busca la mesa padre por su número (puede ser string "3" o "3, 4" para mesas combinadas)
-        // Usamos el PRIMER número para encontrar la mesa padre
-        $num_principal = (string) trim(explode(',', (string) $mesa_num)[0]);
+        // Detectar si la mesa es una sub-mesa virtual (ej. "2A")
+        $mesaFisicaNum = $mesa_num;
+        if (preg_match('/^(\d+)([A-Z]+)$/i', (string)$mesa_num, $matches)) {
+            $mesaFisicaNum = $matches[1];
+            
+            // Verificar si hay OTRAS submesas activas para esta mesa principal
+            $activas = DB::table('ordenes')
+                ->where('mesa', 'LIKE', $mesaFisicaNum . '%')
+                ->whereIn('estado', ['pendiente', 'preparacion', 'listo', 'preparando', 'entregado', 'por_pagar'])
+                ->count();
+                
+            // Si hay todavía submesas activas, no liberamos la principal todavía
+            if ($activas > 0) {
+                return;
+            }
+        }
+
+        $m = DB::table('mesas')->where('numero', $mesaFisicaNum)->first();
+        if ($m) {
+            $check_res = DB::table('reservaciones')->where('mesa_id', $m->id)->where('estado', 'pendiente')->whereDate('fecha', Carbon::today())->exists();
+            $nuevo_estado = $check_res ? 'reservada' : 'libre';
 
         $m = DB::table('mesas')
             ->where('numero', $num_principal)

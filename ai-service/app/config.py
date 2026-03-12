@@ -5,7 +5,8 @@ load_dotenv()
 
 class Settings:
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    IMAGEN_MODEL: str = os.getenv("IMAGE_GEN_MODEL", "gemini-2.0-flash-preview-image-generation")
     PORT: int = int(os.getenv("PORT", "8001"))
     ALLOWED_ORIGINS: list[str] = os.getenv(
         "ALLOWED_ORIGINS",
