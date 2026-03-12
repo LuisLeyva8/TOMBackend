@@ -24,12 +24,15 @@ return new class extends Migration
             $table->decimal('propina_monto', 10, 2)->default(0)->after('subtotal');
             $table->string('propina_porcentaje', 20)->nullable()->after('propina_monto');
             $table->json('pagos_detalle')->nullable()->after('propina_porcentaje');
+            $table->string('metodo_pago', 50)->nullable()->after('pagos_detalle');
+            $table->boolean('ticket_generado')->default(false)->after('metodo_pago');
         });
 
         Schema::table('historial_ordenes', function (Blueprint $table) {
             $table->decimal('subtotal', 10, 2)->default(0)->after('total');
             $table->decimal('propina', 10, 2)->default(0)->after('subtotal');
             $table->json('metodos_pago')->nullable()->after('propina');
+            $table->string('metodo_pago', 50)->nullable()->after('metodos_pago');
         });
     }
 

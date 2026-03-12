@@ -88,9 +88,14 @@ class ReporteController extends Controller
     // GET /api/reporte_directo.php
     public function exportarPDF(Request $request)
     {
+        $tipo_reporte = $request->input('tipo', 'ventas');
+
+        if ($tipo_reporte === 'ticket') {
+            return $this->generarTicketHtml($request);
+        }
+
         $fecha_desde = $request->input('desde', Carbon::today()->subDays(7)->toDateString());
         $fecha_hasta = $request->input('hasta', Carbon::today()->toDateString());
-        $tipo_reporte = $request->input('tipo', 'ventas');
 
         $data = ['success' => true];
         switch ($tipo_reporte) {
@@ -173,6 +178,199 @@ class ReporteController extends Controller
         }
 
         $html .= "<div class='footer'>Generado por ServiCore - " . Carbon::now()->format('d/m/Y H:i') . "</div></body></html>";
+
+        return response($html);
+    }
+
+    private function generarTicketHtml(Request $request)
+    {
+        $orden_id = $request->input('id');
+        if (!$orden_id || !is_numeric($orden_id)) {
+            return response("Error: ID de orden inválido", 400);
+        }
+
+        // Obtener método de pago desde el parámetro (puede venir de JS)
+        $metodo_pago = $request->input('metodo_pago');
+
+        // --- SOLO GUARDAR EL MÉTODO DE PAGO LA PRIMERA VEZ ---
+        $orden_db = DB::table('ordenes')->where('id', $orden_id)->first();
+        if (!$orden_db) {
+            return response("Error: La orden no existe", 404);
+        }
+
+        $metodo_pago_db = $orden_db->metodo_pago;
+
+        if ($metodo_pago_db === null || $metodo_pago_db === '' || strtolower($metodo_pago_db) === 'no especificado') {
+            if ($metodo_pago) {
+                DB::table('ordenes')->where('id', $orden_id)->update([
+                    'ticket_generado' => 1,
+                    'metodo_pago' => $metodo_pago
+                ]);
+                $metodo_pago_db = $metodo_pago;
+            }
+        } else {
+            DB::table('ordenes')->where('id', $orden_id)->update(['ticket_generado' => 1]);
+        }
+
+        // Obtener detalles de la orden con el mesero
+        $orden = DB::table('ordenes as o')
+            ->leftJoin('usuarios as u', 'o.mesero_id', '=', 'u.id')
+            ->select('o.*', 'u.usuario as nombre_mesero')
+            ->where('o.id', $orden_id)
+            ->first();
+
+        $fecha_formateada = Carbon::parse($orden->fecha)->format('d/m/Y H:i');
+
+        // Obtener los items de la orden
+        $items_raw = DB::table('orden_items as oi')
+            ->join('productos as p', 'oi.producto_id', '=', 'p.id')
+            ->select('oi.*', 'p.nombre', 'p.precio')
+            ->where('oi.orden_id', $orden_id)
+            ->orderBy('p.nombre')
+            ->get();
+
+        $total = 0;
+        $items = [];
+        foreach ($items_raw as $item) {
+            $es_cancelado = in_array($item->estado, ['cancelado', 'cancelada']);
+            $precio_ticket = $es_cancelado ? 0.00 : $item->precio;
+            $subtotal_ticket = $es_cancelado ? 0.00 : ($item->precio * $item->cantidad);
+            
+            if (!$es_cancelado) {
+                $items[] = [
+                    'nombre' => $item->nombre,
+                    'cantidad' => $item->cantidad,
+                    'precio' => $precio_ticket,
+                    'subtotal' => $subtotal_ticket
+                ];
+                $total += $subtotal_ticket;
+            }
+        }
+
+        // Configuración
+        $config = DB::table('configuraciones')->pluck('valor', 'clave')->toArray();
+        $nombre_restaurante = $config['nombre_restaurante'] ?? "¡TomaPedidos! Restaurant";
+        $direccion_restaurante = $config['direccion_restaurante'] ?? "Calle Principal #123, Ciudad";
+        $telefono_restaurante = $config['telefono_restaurante'] ?? "Tel: (123) 456-7890";
+        $rfc_restaurante = $config['rfc_restaurante'] ?? "RFC: XXXX000000XXX";
+
+        $numero_ticket = date('Ymd') . '-' . $orden_id;
+        $subtotal = $total / 1.16;
+        $iva = $total - $subtotal;
+        $metodo_pago_a_mostrar = $metodo_pago_db ? ucfirst($metodo_pago_db) : 'No especificado';
+
+        $url_factura = ($config['url_base'] ?? "http://localhost:8000") . "/facturar?id=" . $orden_id;
+        $qr_url = "https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=" . urlencode($url_factura);
+
+        $html = "
+<!DOCTYPE html>
+<html lang='es'>
+<head>
+    <meta charset='UTF-8'>
+    <meta name='viewport' content='width=device-width, initial-scale=1.0'>
+    <title>Ticket de Pago #$orden_id</title>
+    <style>
+        @media print { .no-print { display: none; } }
+        body { font-family: 'Courier New', monospace; margin: 0; padding: 10px; width: 80mm; max-width: 80mm; margin: 0 auto; font-size: 12px; line-height: 1.4; }
+        .ticket { width: 100%; background-color: white; }
+        .header { text-align: center; margin-bottom: 10px; }
+        .header-title { font-size: 16px; font-weight: bold; margin-bottom: 5px; }
+        .header-details { font-size: 12px; margin-bottom: 3px; }
+        .divider { border-bottom: 1px dashed #000; margin: 10px 0; }
+        .ticket-info { margin-bottom: 10px; }
+        .ticket-info div { margin-bottom: 3px; }
+        .items { width: 100%; border-collapse: collapse; }
+        .items th { text-align: left; border-bottom: 1px solid #000; padding: 3px 0; }
+        .items td { padding: 3px 0; vertical-align: top; }
+        .totals { margin-top: 10px; text-align: right; }
+        .total-line { display: flex; justify-content: space-between; margin-bottom: 3px; }
+        .bold { font-weight: bold; }
+        .footer { text-align: center; margin-top: 15px; font-size: 10px; }
+        .actions { margin-top: 20px; display: flex; justify-content: center; gap: 10px; }
+        button { padding: 8px 15px; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; }
+        .print-btn { background-color: #007bff; color: white; }
+        .close-btn { background-color: #6c757d; color: white; }
+    </style>
+</head>
+<body onload='window.print()'>
+    <div class='ticket'>
+        <div class='header'>
+            <div class='header-title'>$nombre_restaurante</div>
+            <div class='header-details'>$direccion_restaurante</div>
+            <div class='header-details'>$telefono_restaurante</div>
+            <div class='header-details'>$rfc_restaurante</div>
+        </div>
+        
+        <div class='divider'></div>
+        
+        <div class='ticket-info'>
+            <div><strong>TICKET:</strong> #$numero_ticket</div>
+            <div><strong>MESA:</strong> {$orden->mesa}</div>
+            <div><strong>FECHA:</strong> $fecha_formateada</div>
+            <div><strong>MESERO:</strong> " . htmlspecialchars($orden->nombre_mesero ?? 'N/A') . "</div>
+            <div><strong>MÉTODO DE PAGO:</strong> " . htmlspecialchars($metodo_pago_a_mostrar) . "</div>
+        </div>
+        
+        <div class='divider'></div>
+        
+        <table class='items'>
+            <thead>
+                <tr>
+                    <th style='width: 60%;'>Descripción</th>
+                    <th style='width: 10%;'>Cant.</th>
+                    <th style='width: 30%; text-align: right;'>Importe</th>
+                </tr>
+            </thead>
+            <tbody>";
+
+        foreach ($items as $item) {
+            $html .= "
+                <tr>
+                    <td>" . htmlspecialchars($item['nombre']) . "</td>
+                    <td>{$item['cantidad']}</td>
+                    <td style='text-align: right;'>$" . number_format($item['subtotal'], 2) . "</td>
+                </tr>";
+        }
+
+        $html .= "
+            </tbody>
+        </table>
+        
+        <div class='divider'></div>
+        
+        <div class='totals'>
+            <div class='total-line'>
+                <span>Subtotal:</span>
+                <span>$" . number_format($subtotal, 2) . "</span>
+            </div>
+            <div class='total-line'>
+                <span>IVA (16%):</span>
+                <span>$" . number_format($iva, 2) . "</span>
+            </div>
+            <div class='total-line bold'>
+                <span>TOTAL:</span>
+                <span>$" . number_format($total, 2) . "</span>
+            </div>
+        </div>
+        
+        <div class='divider'></div>
+        
+        <div class='footer'>
+            <p>¡GRACIAS POR SU PREFERENCIA!</p>
+            <p>Este documento no es un comprobante fiscal.</p>
+            <div style='text-align:center; margin: 15px 0;'>
+                <img src='$qr_url' alt='QR Factura' width='150' height='150'/>
+                <div style='font-size:10px; color:#999;'>Escanea para facturar</div>
+            </div>
+        </div>
+    </div>
+    
+    <div class='actions no-print'>
+        <button onclick='window.print();' class='print-btn'>Imprimir Ticket</button>
+        <button onclick='window.close();' class='close-btn'>Cerrar</button>
+    </div>
+</body>
+</html>";
 
         return response($html);
     }
