@@ -111,6 +111,14 @@ class ConfiguracionController extends Controller
     public function getPerfil()
     {
         $usuario = Auth::user();
+
+        // Transformar rutas relativas a URLs absolutas
+        foreach (['foto', 'foto_perfil'] as $field) {
+            if ($usuario->$field && str_starts_with($usuario->$field, '/storage/')) {
+                $usuario->$field = url($usuario->$field);
+            }
+        }
+
         return response()->json([
             'error' => false,
             'data' => $usuario

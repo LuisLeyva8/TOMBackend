@@ -65,7 +65,8 @@ class AuthController extends Controller
                 'id' => $user->id,
                 'nombre' => $user->nombre_completo ?? $user->nombre,
                 'rol' => $user->categoria_id ?? 2,
-                'usuario' => $user->usuario
+                'usuario' => $user->usuario,
+                'foto_perfil' => $user->foto_perfil ? url($user->foto_perfil) : ($user->foto ? url($user->foto) : null)
             ]
         ]);
     }

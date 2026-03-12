@@ -68,6 +68,12 @@ class EmpleadoController extends Controller
                 $stats = $loginStats->get($e->id);
                 $e->total_logins = $stats ? (int) $stats->total_logins : 0;
                 $e->intentos_fallidos = $stats ? (int) $stats->intentos_fallidos : 0;
+
+                // Transformar ruta relativa de foto a URL absoluta si es necesario
+                if ($e->foto && str_starts_with($e->foto, '/storage/')) {
+                    $e->foto = url($e->foto);
+                }
+
                 return $e;
             });
 

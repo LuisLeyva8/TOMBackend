@@ -90,7 +90,9 @@ class UsuariosSeeder extends Seeder
             
             if (file_exists($sourcePath)) {
                 copy($sourcePath, storage_path("app/public/{$destPath}"));
-                $user['foto_perfil'] = "/storage/{$destPath}";
+                $relativeUrl = "/storage/{$destPath}";
+                $user['foto_perfil'] = $relativeUrl;
+                $user['foto'] = $relativeUrl;
             }
 
             DB::table('usuarios')->updateOrInsert(
