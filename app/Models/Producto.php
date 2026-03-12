@@ -9,9 +9,9 @@ class Producto extends Model
     protected $table = 'productos';
     public $timestamps = false;
 
-    protected $fillable = ['nombre', 'descripcion', 'precio', 'categoria', 'imagen_path', 'habilitado'];
+    protected $fillable = ['nombre', 'descripcion', 'precio', 'categoria', 'imagen_path', 'habilitado', 'show_in_menu'];
 
-    protected $casts = ['precio' => 'float', 'habilitado' => 'integer'];
+    protected $casts = ['precio' => 'float', 'habilitado' => 'integer', 'show_in_menu' => 'boolean'];
 
     public function ordenItems()
     {

@@ -20,6 +20,7 @@ use App\Http\Controllers\ConfiguracionController;
 // ─── Rutas públicas ──────────────────────────────────────────────────────────
 Route::post('/login', [AuthController::class, 'login']);
 Route::get('/logout', [AuthController::class, 'logout']);
+Route::get('/menu/{slug}', [\App\Http\Controllers\PublicMenuController::class, 'getMenu']);
 
 // ─── Rutas protegidas (Manejadas por JWT legacy) ─────────────────────────────
 Route::middleware('jwt')->group(function () {
@@ -67,6 +68,7 @@ Route::middleware('jwt')->group(function () {
     Route::post('/productos', [ProductoController::class, 'crear']);
     Route::post('/productos/{id}', [ProductoController::class, 'actualizar']);
     Route::post('/productos/{id}/toggle', [ProductoController::class, 'toggle']);
+    Route::post('/productos/{id}/toggle-menu', [ProductoController::class, 'toggleMenu']);
     Route::delete('/productos/{id}', [ProductoController::class, 'eliminar']);
 
     // ── Reportes ──────────────────────────────────────────────────────────────

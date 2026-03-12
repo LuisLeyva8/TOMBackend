@@ -133,6 +133,23 @@ class ProductoController extends Controller
     }
 
     /**
+     * POST /api/productos/{id}/toggle-menu
+     * Body: { show_in_menu: 0|1 }
+     */
+    public function toggleMenu(Request $request, int $id)
+    {
+        $request->validate(['show_in_menu' => 'required|integer|in:0,1']);
+
+        try {
+            DB::table('productos')->where('id', $id)->update(['show_in_menu' => $request->show_in_menu]);
+            return response()->json(['error' => false, 'message' => 'Estado en menú actualizado.']);
+        }
+        catch (\Throwable $e) {
+            return response()->json(['error' => true, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    /**
      * DELETE /api/productos/{id}
      */
     public function eliminar(int $id)

@@ -11,6 +11,7 @@ class Negocio extends Model
 
     protected $fillable = [
         'nombre',
+        'slug',
         'logo',
         'direccion',
         'telefono',
