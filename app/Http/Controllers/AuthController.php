@@ -24,6 +24,15 @@ class AuthController extends Controller
         $user = DB::table('usuarios')->where('usuario', $request->usuario)->first();
 
         if (!$user) {
+            // Registrar intento fallido (sin usuario_id ya que no existe)
+            DB::table('login_logs')->insert([
+                'usuario_id' => null,
+                'fecha' => now(),
+                'ip' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+                'estado' => 'failed'
+            ]);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Credenciales incorrectas'
@@ -37,6 +46,15 @@ class AuthController extends Controller
         );
 
         if (!$passwordMatches) {
+            // Registrar intento fallido
+            DB::table('login_logs')->insert([
+                'usuario_id' => $user->id,
+                'fecha' => now(),
+                'ip' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+                'estado' => 'failed'
+            ]);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Credenciales incorrectas'
@@ -55,6 +73,15 @@ class AuthController extends Controller
         ];
 
         $token = $this->createJWT($payload);
+
+        // Registrar login exitoso
+        DB::table('login_logs')->insert([
+            'usuario_id' => $user->id,
+            'fecha' => date('Y-m-d H:i:s'),
+            'ip' => $request->ip(),
+            'user_agent' => $request->userAgent(),
+            'estado' => 'success'
+        ]);
 
         return response()->json([
             'success' => true,
