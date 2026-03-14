@@ -15,7 +15,7 @@ class Mesa extends Model
     const ESTADO_MANTENIMIENTO = 'mantenimiento';
     const ESTADO_POR_PAGAR = 'por_pagar';
 
-    protected $fillable = ['numero', 'capacidad', 'estado', 'mesero_id', 'mesa_padre_id'];
+    protected $fillable = ['numero', 'capacidad', 'estado', 'mesero_id', 'mesa_padre_id', 'qr_token'];
 
     public function ordenes()
     {

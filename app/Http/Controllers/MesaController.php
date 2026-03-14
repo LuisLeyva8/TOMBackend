@@ -48,6 +48,7 @@ class MesaController extends Controller
                     'm.capacidad',
                     'm.estado',
                     'm.mesero_id',
+                    'm.qr_token',
                     'u.nombre as mesero_nombre',
                     'u.apellido as mesero_apellido',
                     DB::raw('(SELECT COUNT(*) FROM ordenes WHERE mesa = CAST(m.numero AS CHAR) AND estado NOT IN ("cancelada", "completada")) as num_ordenes')

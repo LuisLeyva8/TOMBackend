@@ -16,6 +16,7 @@ use App\Http\Controllers\RendimientoController;
 use App\Http\Controllers\ConfiguracionController;
 use App\Http\Controllers\ChefSuggestionController;
 use App\Http\Controllers\PromocionController;
+use App\Http\Controllers\CustomerRequestController;
 
 /* |============================================================================= | ServiCore — routes/api.php | | Equivalencias exactas: |   POST /api/login              ← /api/login_angular.php |   GET  /api/logout             ← /logout.php |   GET  /api/dashboard/stats    ← /api/get_dashboard_stats.php |   GET  /api/ordenes            ← /api/get_ordenes.php |   GET  /api/mesero/mesas       ← /api/mesero.php?action=get_mesas |   GET  /api/mesero/productos   ← /api/mesero.php?action=get_productos |   ... |============================================================================= */
 
@@ -23,6 +24,17 @@ use App\Http\Controllers\PromocionController;
 Route::post('/login', [AuthController::class, 'login']);
 Route::get('/logout', [AuthController::class, 'logout']);
 Route::get('/menu/{slug}', [\App\Http\Controllers\PublicMenuController::class, 'getMenu']);
+Route::get('/public/info/{token}', [CustomerRequestController::class, 'getPublicTableInfo']);
+Route::get('/public/tables', function() {
+    return response()->json([
+        'error' => false,
+        'mesas' => \Illuminate\Support\Facades\DB::table('mesas')
+                    ->where('estado', '!=', 'mantenimiento')
+                    ->select('id', 'numero')
+                    ->orderBy('numero')
+                    ->get()
+    ]);
+});
 
 // ─── Rutas protegidas (Manejadas por JWT legacy) ─────────────────────────────
 Route::middleware('jwt')->group(function () {
@@ -153,7 +165,26 @@ Route::middleware('jwt')->group(function () {
     Route::post('/suggestions', [ChefSuggestionController::class, 'store']);
     Route::post('/suggestions/{id}/accept', [ChefSuggestionController::class, 'accept']);
     Route::post('/suggestions/{id}/reject', [ChefSuggestionController::class, 'reject']);
+
+    // ── Customer Requests ─────────────────────────────────────────────────────
+    Route::get('/mesero/requests', [CustomerRequestController::class, 'index']);
+    Route::patch('/mesero/requests/{id}', [CustomerRequestController::class, 'updateStatus']);
+    Route::post('/admin/usuario/{id}/qr-token', [CustomerRequestController::class, 'generateQrToken']);
+    Route::post('/admin/mesa/{id}/qr-token', [CustomerRequestController::class, 'generateTableQrToken']);
+    Route::delete('/admin/mesa/{id}/qr-token', [CustomerRequestController::class, 'clearTableQrToken']);
+
+    // ── Promociones ──────────────────────────────────────────────────────────
+    Route::get('/promociones', [PromocionController::class, 'index']);
+    Route::post('/promociones', [PromocionController::class, 'crear']);
+    Route::post('/promociones/{id}', [PromocionController::class, 'actualizar']);
+    Route::post('/promociones/{id}/aprobar', [PromocionController::class, 'aprobar']);
+    Route::post('/promociones/{id}/toggle-visible', [PromocionController::class, 'toggleVisible']);
+    Route::delete('/promociones/{id}', [PromocionController::class, 'eliminar']);
 });
+
+// ─── Rutas públicas de Customer Requests ─────────────────────────────────────
+Route::post('/public/request/{token}', [\App\Http\Controllers\CustomerRequestController::class, 'publicStore'])
+    ->middleware('throttle:10,1'); // Rate limit: 10 requests per minute per IP
 
 
 // ─── Rutas de compatibilidad con nombres PHP (opcional) ───────────────────────

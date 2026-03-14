@@ -17,8 +17,6 @@ return [
         'http://localhost:4200', // Angular dev server
         'http://localhost:3000',
         'http://127.0.0.1:4200',
-        'https://spoken-creating-incentive-experiences.trycloudflare.com',
-        'https://vf0n1rkr-4200.usw3.devtunnels.ms'
     ],
 
     'allowed_origins_patterns' => [],
