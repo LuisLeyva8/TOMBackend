@@ -77,9 +77,8 @@ class EmpleadoController extends Controller
                 return $e;
             });
 
-            $logs = DB::table('login_logs as l')
+            $loginLogs = DB::table('login_logs as l')
                 ->join('usuarios as u', 'l.usuario_id', '=', 'u.id')
-                ->leftJoin('categorias as c', 'u.categoria_id', '=', 'c.id')
                 ->select(
                     'l.id',
                     'l.fecha',
@@ -87,12 +86,32 @@ class EmpleadoController extends Controller
                     'l.estado',
                     'u.usuario',
                     'u.nombre',
-                    'u.categoria_id',
-                    DB::raw('COALESCE(c.nombre, "Sin categoría") as categoria_nombre')
-                )
-                ->orderBy('l.fecha', 'desc')
+                    'u.categoria_id'
+                );
+
+            $actividadLogs = DB::table('log_actividad as la')
+                ->join('usuarios as u', 'la.user_id', '=', 'u.id')
+                ->select(
+                    'la.id',
+                    'la.fecha',
+                    'la.ip',
+                    'la.accion as estado', // Usamos 'estado' para mapear a la interfaz de Angular
+                    'u.usuario',
+                    'u.nombre',
+                    'u.categoria_id'
+                );
+
+            $logs = $loginLogs->union($actividadLogs)
+                ->orderBy('fecha', 'desc')
                 ->limit(100)
                 ->get();
+
+            // Mapear nombres de categorías
+            $categorias = DB::table('categorias')->pluck('nombre', 'id');
+            $logs = $logs->map(function ($l) use ($categorias) {
+                $l->categoria_nombre = $categorias->get($l->categoria_id) ?? 'Sin categoría';
+                return $l;
+            });
 
             return response()->json([
                 'error' => false,
@@ -139,6 +158,17 @@ class EmpleadoController extends Controller
             ]);
         } catch (\Throwable $e) {
             return response()->json(['error' => true, 'message' => $e->getMessage()], 500);
+        } finally {
+            if (isset($id)) {
+                // Registrar actividad
+                DB::table('log_actividad')->insert([
+                    'user_id' => auth()->id() ?? 1, // Fallback a admin si no se detecta auth
+                    'accion' => 'creacion_empleado',
+                    'ip' => $request->ip(),
+                    'detalles' => "ID: $id, Usuario: " . $request->usuario,
+                    'fecha' => now()
+                ]);
+            }
         }
     }
 
@@ -181,6 +211,15 @@ class EmpleadoController extends Controller
 
             DB::table('usuarios')->where('id', $id)->update($data);
 
+            // Registrar actividad
+            DB::table('log_actividad')->insert([
+                'user_id' => auth()->id() ?? 1,
+                'accion' => 'actualizacion_empleado',
+                'ip' => $request->ip(),
+                'detalles' => "ID: $id, Usuario: " . $request->usuario,
+                'fecha' => now()
+            ]);
+
             return response()->json(['error' => false, 'message' => 'Empleado actualizado correctamente.']);
         } catch (\Throwable $e) {
             return response()->json(['error' => true, 'message' => $e->getMessage()], 500);
@@ -197,6 +236,15 @@ class EmpleadoController extends Controller
             // Soft delete: marcar como inactivo
             DB::table('usuarios')->where('id', $id)->update([
                 'estado' => 'inactivo',
+            ]);
+
+            // Registrar actividad
+            DB::table('log_actividad')->insert([
+                'user_id' => auth()->id() ?? 1,
+                'accion' => 'eliminacion_empleado',
+                'ip' => $request->ip(),
+                'detalles' => "ID: $id",
+                'fecha' => now()
             ]);
 
             return response()->json(['error' => false, 'message' => 'Empleado eliminado correctamente.']);
