@@ -66,7 +66,7 @@ class CajaController extends Controller
                 $join->on('f.orden_id', '=', 'o.id')
                     ->where('f.estado', '=', 'activo');
             })
-            ->whereNotIn('o.estado', ['cancelado', 'cancelada'])
+            ->whereIn('o.estado', ['completada', 'pagada'])
             ->select('o.id as orden_id', 'o.mesa', 'o.fecha', 'u.usuario as mesero_usuario', 'o.total', 'o.estado', DB::raw("COALESCE(f.metodo_pago, '') as metodo_pago"));
 
         if ($filtro_orden_id > 0) {
@@ -162,7 +162,7 @@ class CajaController extends Controller
                 $join->on('f.orden_id', '=', 'o.id')
                     ->where('f.estado', '=', 'activo');
             })
-            ->where('o.estado', 'completada');  // Solo ventas confirmadas
+            ->whereIn('o.estado', ['completada', 'pagada']);  // Solo ventas confirmadas
 
         if ($filtro_orden_id > 0) {
             $queryTotales->where('o.id', $filtro_orden_id);

@@ -68,6 +68,9 @@ Route::middleware('jwt')->group(function () {
     Route::post('/ordenes/{id}/entregar-todo', [OrdenController::class, 'entregarTodo']);
     Route::post('/ordenes/{id}/acusar-notificacion', [OrdenController::class, 'acusarNotificacion']);
 
+    // Métodos de pago disponibles
+    Route::get('/payment-methods', [OrdenController::class, 'getMetodosPago']);
+
     // ── Productos ─────────────────────────────────────────────────────────────
     // Migra: /api/productos.php
     Route::get('/productos', [ProductoController::class, 'index']);

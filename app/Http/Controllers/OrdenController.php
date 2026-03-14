@@ -108,7 +108,7 @@ class OrdenController extends Controller
         $query = DB::table('ordenes as o')
             ->join('usuarios as u', 'o.mesero_id', '=', 'u.id')
             ->select('o.id', 'o.mesa', 'o.estado', 'o.total', 'o.fecha', 'u.usuario as mesero_nombre')
-            ->whereIn('o.estado', [Orden::ESTADO_ENVIADA, Orden::ESTADO_PREPARACION, Orden::ESTADO_LISTA, 'preparando', Orden::ESTADO_ENTREGADA, Orden::ESTADO_POR_PAGAR])
+            ->whereIn('o.estado', [Orden::ESTADO_ENVIADA, Orden::ESTADO_PREPARACION, Orden::ESTADO_LISTA, 'preparando', Orden::ESTADO_ENTREGADA, Orden::ESTADO_POR_PAGAR, 'precuenta', 'pago_capturado'])
             ->whereDate('o.fecha', Carbon::today());
 
         if (!$this->isAdmin($user) && !$this->isCaja($user)) {
@@ -945,31 +945,48 @@ class OrdenController extends Controller
         ]);
     }
 
+
     // POST /api/ordenes/{id}/capturar-pago
     public function capturarPago(Request $request, $id)
     {
         $orden = DB::table('ordenes')->where('id', $id)->first();
         if (!$orden) {
-            return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
+            return response()->json(['error' => true, 'message' => 'Orden no encontrada'], 404);
         }
 
+        $subtotal = (float) ($orden->subtotal ?: $orden->total ?: 0);
         $propina_monto = (float) $request->input('propina_monto', 0);
-        $propina_porcentaje = $request->input('propina_porcentaje', null); // ej: "10%", "15%", "Otro"
-        $pagos_detalle = $request->input('pagos_detalle', []); // Array clave-monto ej ["efectivo" => 100, "tarjeta" => 50]
+        $propina_porcentaje = $request->input('propina_porcentaje', null);
+        $pagos_detalle = $request->input('pagos_detalle', []); // [{"metodo":"Efectivo","monto":500}, ...]
 
-        $nuevoTotal = (float) $orden->subtotal + $propina_monto;
+        if (empty($pagos_detalle)) {
+            return response()->json(['error' => true, 'message' => 'Debe indicar al menos un método de pago.'], 422);
+        }
+
+        // Validar que la suma de pagos coincida con subtotal + propina
+        $suma_pagos = array_sum(array_column($pagos_detalle, 'monto'));
+        $total_esperado = $subtotal + $propina_monto;
+
+        if (abs($suma_pagos - $total_esperado) > 0.05) {
+            return response()->json([
+                'error' => true,
+                'message' => "La suma de los pagos (\${$suma_pagos}) no coincide con el total esperado (\${$total_esperado})."
+            ], 422);
+        }
 
         DB::table('ordenes')->where('id', $id)->update([
             'estado' => 'pago_capturado',
             'propina_monto' => $propina_monto,
             'propina_porcentaje' => $propina_porcentaje,
             'pagos_detalle' => json_encode($pagos_detalle),
-            'total' => $nuevoTotal
+            'total' => $total_esperado,
         ]);
 
         return response()->json([
             'error' => false,
-            'message' => 'Pago e info de propina capturados. Esperando confirmación en caja.'
+            'message' => 'Pago capturado correctamente. Esperando confirmación en caja.',
+            'total' => $total_esperado,
+            'propina' => $propina_monto,
         ]);
     }
 
@@ -978,61 +995,108 @@ class OrdenController extends Controller
     {
         $orden = DB::table('ordenes')->where('id', $id)->first();
         if (!$orden)
-            return response()->json(['error' => true, 'message' => 'Orden no encontrada']);
+            return response()->json(['error' => true, 'message' => 'Orden no encontrada'], 404);
 
         // Extraer los campos de pagos avanzados
-        $subtotal = (float) ($orden->subtotal ?? 0);
+        $subtotal = (float) ($orden->subtotal ?? $orden->total ?? 0);
         $propina = (float) ($orden->propina_monto ?? 0);
 
-        // Si el mesero no capturó pago antes (flujo directo heredado), usamos lo que manda el request
+        // Leer pagos del state en DB; fallback: lo que manda el request
         $json_pagos = $orden->pagos_detalle ?? '[]';
-        $metodos_pago_array = json_decode($json_pagos, true) ?: [];
+        $pagos_detalle_arr = json_decode($json_pagos, true);
 
-        // Si no hay detalle en la BD (ej. el cajero cobra directo sin precuenta), creamos el detalle básico
-        if (empty($metodos_pago_array)) {
-            $metodo_pago_simple = $request->input('metodo_pago', 'efectivo');
-            $metodos_pago_array = [$metodo_pago_simple => (float) $orden->total];
+        // Si no hay detalle en la BD (flujo directo heredado), crear del request
+        if (empty($pagos_detalle_arr)) {
+            $metodo_pago_simple = $request->input('metodo_pago', 'Efectivo');
+            $pagos_detalle_arr = [['metodo' => $metodo_pago_simple, 'monto' => (float) $orden->total]];
         }
 
-        // Determinar el método de pago principal para la tabla `facturacion` (el de mayor monto)
-        $metodo_principal = 'efectivo';
+        // Construir resumen de métodos de pago
+        $metodos_resumen = [];
+        foreach ($pagos_detalle_arr as $p) {
+            $metodo = $p['metodo'] ?? $p['nombre'] ?? 'Otro';
+            $monto = (float) ($p['monto'] ?? 0);
+            $metodos_resumen[$metodo] = ($metodos_resumen[$metodo] ?? 0) + $monto;
+        }
+
+        // Método principal: el de mayor monto
+        $metodo_principal = 'Efectivo';
         $max_monto = 0;
-        foreach ($metodos_pago_array as $mp => $montoStr) {
-            $monto = (float) $montoStr;
-            if ($monto > $max_monto) {
-                $max_monto = $monto;
+        foreach ($metodos_resumen as $mp => $montoVal) {
+            if ($montoVal > $max_monto) {
+                $max_monto = $montoVal;
                 $metodo_principal = $mp;
             }
         }
 
+        $total_final = (float) $orden->total;
+
         // Actualizar tabla facturacion (legado)
-        $check_f = DB::table('facturacion')->where('orden_id', $id)->exists();
-        if ($check_f) {
-            DB::table('facturacion')->where('orden_id', $id)->update(['metodo_pago' => $metodo_principal]);
-        } else {
-            DB::table('facturacion')->insert(['orden_id' => $id, 'metodo_pago' => $metodo_principal]);
-        }
+        DB::table('facturacion')->updateOrInsert(
+            ['orden_id' => $id],
+            ['metodo_pago' => strtolower($metodo_principal)]
+        );
 
         // Insertar en historial_ordenes
         $check_h = DB::table('historial_ordenes')->where('orden_id', $id)->exists();
         if (!$check_h) {
+            $num_items = DB::table('orden_items')
+                ->where('orden_id', $id)
+                ->where('estado', '!=', 'cancelado')
+                ->sum('cantidad') ?: 0;
+
+            $mesero_info = DB::table('usuarios')->where('id', $orden->mesero_id)->first();
+            $mesero_nombre = $mesero_info
+                ? trim(($mesero_info->nombre ?? '') . ' ' . ($mesero_info->apellido ?? '')) ?: $mesero_info->usuario
+                : 'N/A';
+
             DB::table('historial_ordenes')->insert([
-                'orden_id' => $id,
-                'mesa' => $orden->mesa,
-                'mesero_id' => $orden->mesero_id,
-                'total' => $orden->total,
-                'subtotal' => $subtotal,
-                'propina' => $propina,
-                'metodos_pago' => json_encode($metodos_pago_array),
-                'fecha_cierre' => Carbon::now()
+                'orden_id'        => $id,
+                'mesa'            => $orden->mesa,
+                'fecha'           => $orden->fecha,
+                'mesero_id'       => $orden->mesero_id,
+                'mesero_nombre'   => $mesero_nombre,
+                'num_items'       => $num_items,
+                'total'           => $total_final,
+                'subtotal'        => $subtotal,
+                'propina'         => $propina,
+                'metodos_pago'    => json_encode($metodos_resumen),
+                'metodo_pago'     => strtolower($metodo_principal),
+                'fecha_completado' => Carbon::now(),
             ]);
         }
 
         // Completar orden
-        DB::table('ordenes')->where('id', $id)->update(['estado' => 'completada']);
+        DB::table('ordenes')->where('id', $id)->update([
+            'estado'           => 'completada',
+            'fecha_completado' => Carbon::now(),
+            'metodo_pago'      => strtolower($metodo_principal),
+        ]);
+
         $this->liberarMesa($orden->mesa);
 
-        return response()->json(['error' => false, 'message' => 'Orden cobrada exitosamente']);
+        return response()->json(['error' => false, 'message' => 'Orden cobrada exitosamente', 'total' => $total_final]);
+    }
+
+    // GET /api/payment-methods
+    public function getMetodosPago(Request $request)
+    {
+        $metodos = DB::table('metodos_pago')
+            ->where('activo', true)
+            ->orderBy('orden')
+            ->get(['id', 'nombre', 'icono']);
+
+        // Fallback si la tabla no existe o está vacía
+        if ($metodos->isEmpty()) {
+            $metodos = collect([
+                (object)['id' => 1, 'nombre' => 'Efectivo',      'icono' => 'payments'],
+                (object)['id' => 2, 'nombre' => 'Tarjeta',       'icono' => 'credit_card'],
+                (object)['id' => 3, 'nombre' => 'Transferencia', 'icono' => 'qr_code_scanner'],
+                (object)['id' => 4, 'nombre' => 'Vales',         'icono' => 'local_offer'],
+            ]);
+        }
+
+        return response()->json(['error' => false, 'metodos' => $metodos]);
     }
 
     // POST /api/ordenes/{id}/entregar-item
