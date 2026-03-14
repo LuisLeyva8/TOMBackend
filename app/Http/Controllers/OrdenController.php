@@ -1132,13 +1132,28 @@ class OrdenController extends Controller
     public function acusarNotificacion(Request $request, $id)
     {
         $orden = DB::table('ordenes')->where('id', $id)->first();
-        if ($orden && strpos($orden->comentarios, '[AGOTADO]') !== false) {
-            $parts = explode('[AGOTADO]', $orden->comentarios);
-            $nuevo_comentario = trim($parts[0]);
-            DB::table('ordenes')->where('id', $id)->update(['comentarios' => $nuevo_comentario]);
+        if ($orden) {
+            $nuevo_comentario = $orden->comentarios;
+            if (strpos($nuevo_comentario, '[AGOTADO]') !== false) {
+                $parts = explode('[AGOTADO]', $nuevo_comentario);
+                $nuevo_comentario = trim($parts[0]);
+            }
+            if (strpos($nuevo_comentario, '[LLAMADO]') !== false) {
+                $parts = explode('[LLAMADO]', $nuevo_comentario);
+                $nuevo_comentario = trim($parts[0]);
+            }
+            if (strpos($nuevo_comentario, '[LISTO]') !== false) {
+                $parts = explode('[LISTO]', $nuevo_comentario);
+                $nuevo_comentario = trim($parts[0]);
+            }
+            if ($nuevo_comentario !== $orden->comentarios) {
+                DB::table('ordenes')->where('id', $id)->update(['comentarios' => $nuevo_comentario]);
+            }
+
         }
         return response()->json(['error' => false, 'message' => 'Notificación reconocida y limpiada.']);
     }
+
 
     // Helper method
     private function liberarMesa($mesa_num)
