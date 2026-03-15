@@ -18,7 +18,7 @@ class NegocioSeeder extends Seeder
                 'telefono' => '555-0123',
                 'email' => 'contacto@mirestaurante.com',
                 'horario' => '9:00 AM - 10:00 PM',
-                'tipo_asignacion_mesas' => 'estatica',
+                'tipo_asignacion_mesas' => 'dinamica',
                 'redes_sociales' => [
                     'facebook' => 'https://facebook.com/mirestaurante',
                     'instagram' => 'https://instagram.com/mirestaurante',
