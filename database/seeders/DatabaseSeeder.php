@@ -17,6 +17,7 @@ class DatabaseSeeder extends Seeder
             NegocioSeeder::class, // Información del restaurante (nombre, slug, etc.)
             DatosDemoSeeder::class, // 10 mesas + 16 productos del menú + 15 inventario
             ChefSuggestionSeeder::class, // Sugerencias iniciales del chef
+            SampleDataSeeder::class, // Caja abierta y órdenes iniciales
         ]);
 
         $this->command->info('');
