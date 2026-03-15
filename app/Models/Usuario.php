@@ -19,10 +19,20 @@ class Usuario extends Authenticatable
     public $timestamps = true; // Para Sanctum
 
     protected $fillable = [
-        'usuario', 'password', 'nombre', 'apellido',
-        'email', 'telefono', 'categoria_id',
-        'pregunta_seguridad', 'respuesta_seguridad',
-        'estado', 'ultimo_login',
+        'usuario',
+        'password',
+        'nombre',
+        'apellido',
+        'email',
+        'telefono',
+        'categoria_id',
+        'pregunta_seguridad',
+        'respuesta_seguridad',
+        'estado',
+        'ultimo_login',
+        'foto',
+        'foto_perfil',
+        'tema',
     ];
 
     protected $hidden = ['password', 'remember_token'];
@@ -33,15 +43,15 @@ class Usuario extends Authenticatable
 
     public function categoria()
     {
-        return $this->belongsTo(Categoria::class , 'categoria_id');
+        return $this->belongsTo(Categoria::class, 'categoria_id');
     }
     public function ordenes(): HasMany
     {
-        return $this->hasMany(Orden::class , 'mesero_id');
+        return $this->hasMany(Orden::class, 'mesero_id');
     }
     public function loginLogs(): HasMany
     {
-        return $this->hasMany(LoginLog::class , 'usuario_id');
+        return $this->hasMany(LoginLog::class, 'usuario_id');
     }
 
     // ── Helpers de rol ───────────────────────────────────────────────────────

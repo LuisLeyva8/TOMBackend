@@ -7,15 +7,27 @@ use Illuminate\Database\Eloquent\Model;
 class Mesa extends Model
 {
     protected $table = 'mesas';
+    public $timestamps = false;
 
-    protected $fillable = ['numero', 'capacidad', 'estado'];
+    const ESTADO_LIBRE = 'libre';
+    const ESTADO_OCUPADA = 'ocupada';
+    const ESTADO_RESERVADA = 'reservada';
+    const ESTADO_MANTENIMIENTO = 'mantenimiento';
+    const ESTADO_POR_PAGAR = 'por_pagar';
+
+    protected $fillable = ['numero', 'capacidad', 'estado', 'mesero_id', 'mesa_padre_id', 'qr_token'];
 
     public function ordenes()
     {
-        return $this->hasMany(Orden::class , 'mesa_id');
+        return $this->hasMany(Orden::class, 'mesa_id');
     }
     public function reservaciones()
     {
-        return $this->hasMany(Reservacion::class , 'mesa_id');
+        return $this->hasMany(Reservacion::class, 'mesa_id');
+    }
+
+    public function mesero()
+    {
+        return $this->belongsTo(Usuario::class, 'mesero_id');
     }
 }

@@ -31,7 +31,7 @@ class InventarioController extends Controller
             $query = DB::table('inventario')
                 ->select(
                 'id', 'nombre', 'descripcion', 'cantidad', 'unidad_medida',
-                'precio_unitario', 'categoria', 'stock_minimo', 'updated_at as fecha_actualizacion',
+                'precio_unitario', 'categoria', 'stock_minimo', 'fecha_actualizacion',
                 'proveedor', 'codigo', 'ubicacion'
             );
 
@@ -107,8 +107,8 @@ class InventarioController extends Controller
             $movimientos = DB::table('movimientos_inventario as mi')
                 ->join('usuarios as u', 'mi.usuario_id', '=', 'u.id')
                 ->where('mi.inventario_id', $id)
-                ->select('mi.id', 'mi.inventario_id', 'mi.tipo_movimiento', 'mi.cantidad', 'mi.created_at as fecha', 'mi.usuario_id', 'u.nombre as usuario_nombre', 'mi.motivo', 'mi.documento_referencia')
-                ->orderBy('mi.created_at', 'desc')
+                ->select('mi.id', 'mi.inventario_id', 'mi.tipo_movimiento', 'mi.cantidad', 'mi.fecha', 'mi.usuario_id', 'u.nombre as usuario_nombre', 'mi.motivo', 'mi.documento_referencia')
+                ->orderBy('mi.fecha', 'desc')
                 ->get();
 
             return response()->json(['success' => true, 'movimientos' => $movimientos]);
@@ -133,10 +133,9 @@ class InventarioController extends Controller
         ]);
 
         try {
-            $id = DB::table('inventario')->insertGetId(array_merge(
-                $request->only(['nombre', 'descripcion', 'cantidad', 'unidad_medida', 'precio_unitario', 'categoria', 'stock_minimo', 'proveedor', 'codigo', 'ubicacion']),
-            ['created_at' => now(), 'updated_at' => now()]
-            ));
+            $id = DB::table('inventario')->insertGetId(
+                $request->only(['nombre', 'descripcion', 'cantidad', 'unidad_medida', 'precio_unitario', 'categoria', 'stock_minimo', 'proveedor', 'codigo', 'ubicacion'])
+            );
 
             $item = DB::table('inventario')->find($id);
             return response()->json(['success' => true, 'item' => $item, 'message' => 'Item creado correctamente.']);
@@ -152,10 +151,9 @@ class InventarioController extends Controller
     public function actualizar(Request $request, int $id)
     {
         try {
-            DB::table('inventario')->where('id', $id)->update(array_merge(
-                $request->only(['nombre', 'descripcion', 'cantidad', 'unidad_medida', 'precio_unitario', 'categoria', 'stock_minimo', 'proveedor', 'codigo', 'ubicacion']),
-            ['updated_at' => now()]
-            ));
+            DB::table('inventario')->where('id', $id)->update(
+                $request->only(['nombre', 'descripcion', 'cantidad', 'unidad_medida', 'precio_unitario', 'categoria', 'stock_minimo', 'proveedor', 'codigo', 'ubicacion'])
+            );
 
             $item = DB::table('inventario')->find($id);
             return response()->json(['success' => true, 'item' => $item, 'message' => 'Item actualizado.']);
@@ -203,7 +201,7 @@ class InventarioController extends Controller
 
             DB::table('inventario')->where('id', $request->inventario_id)->update([
                 'cantidad' => $nuevaCantidad,
-                'updated_at' => now(),
+                'fecha_actualizacion' => now(),
             ]);
 
             DB::table('movimientos_inventario')->insert([
@@ -213,7 +211,7 @@ class InventarioController extends Controller
                 'usuario_id' => $request->user()->id,
                 'motivo' => $request->motivo,
                 'documento_referencia' => $request->documento_referencia,
-                'created_at' => now(),
+                'fecha' => now(),
             ]);
 
             DB::commit();

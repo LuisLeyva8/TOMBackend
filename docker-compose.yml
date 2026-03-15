@@ -1,0 +1,90 @@
+services:
+
+  # ─── Backend Laravel ──────────────────────────────────────────────────────
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pos_backend_laravel
+    restart: unless-stopped
+    ports:
+      - "8000:80"
+    # Solo se monta el código fuente; vendor/ vive dentro de la imagen
+    volumes:
+      - ./app:/var/www/html/app
+      - ./routes:/var/www/html/routes
+      - ./database:/var/www/html/database
+      - ./config:/var/www/html/config
+      - ./public:/var/www/html/public
+      - ./resources:/var/www/html/resources
+      - ./bootstrap:/var/www/html/bootstrap
+      - laravel_storage:/var/www/html/storage
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      APP_URL: http://localhost:8000
+      APP_KEY: ${APP_KEY}
+      DB_CONNECTION: mysql
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_DATABASE: pos_restaurante
+      DB_USERNAME: pos_user
+      DB_PASSWORD: pos2024
+      FILESYSTEM_DISK: public
+      SESSION_DRIVER: database
+      CORS_ALLOWED_ORIGINS: http://localhost:4200
+      SANCTUM_STATEFUL_DOMAINS: localhost:4200,localhost:8000
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - pos_network
+
+  # ─── Base de datos MariaDB ────────────────────────────────────────────────
+  db:
+    image: mariadb:10.11
+    container_name: pos_db_laravel
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root1234
+      MYSQL_DATABASE: pos_restaurante
+      MYSQL_USER: pos_user
+      MYSQL_PASSWORD: pos2024
+    ports:
+      - "3317:3306"
+    volumes:
+      - pos_db_laravel_data:/var/lib/mysql
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=-06:00
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      start_period: 30s
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pos_network
+
+  # ─── Microservicio IA (Python FastAPI) ────────────────────────────────────
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    container_name: pos_ia_laravel
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    env_file:
+      - ./ai-service/.env
+    networks:
+      - pos_network
+
+networks:
+  pos_network:
+    driver: bridge
+
+volumes:
+  pos_db_laravel_data:
+  laravel_storage:
