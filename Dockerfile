@@ -1,4 +1,4 @@
-FROM php:8.2-apache
+FROM php:8.4-apache
 
 # ─── Sistema ────────────────────────────────────────────────────────────────
 RUN apt-get update && apt-get install -y \
@@ -28,7 +28,7 @@ WORKDIR /var/www/html
 
 # Instalar dependencias primero (aprovecha cache de layers)
 COPY composer.json composer.lock* ./
-RUN composer install --no-interaction --prefer-dist --optimize-autoloader --no-dev --no-scripts
+RUN composer install --no-interaction --prefer-dist --optimize-autoloader --no-scripts
 
 # ─── Código fuente completo ──────────────────────────────────────────────────
 COPY . .
