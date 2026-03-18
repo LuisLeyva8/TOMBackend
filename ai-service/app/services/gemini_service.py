@@ -176,6 +176,7 @@ async def detect_waste_risk(
     all_inventory: list[dict],
     business_type: str = "restaurante",
     restaurant_cuisine: str | None = None,
+    exclude_names: list[str] | None = None,
 ) -> dict:
     """
     Analiza inventario próximo a caducar, sugiere platos/promociones y genera
@@ -186,6 +187,7 @@ async def detect_waste_risk(
         all_inventory: Todo el inventario disponible (para combinar en recetas)
         business_type: Tipo de negocio
         restaurant_cuisine: Tipo de cocina
+        exclude_names: Nombres de recetas que ya se mostraron y se deben evitar.
     Returns:
         Dict con alert, urgency, promos, recipes
     """
@@ -194,8 +196,13 @@ async def detect_waste_risk(
     inventory_str = json.dumps(all_inventory[:15], ensure_ascii=False)
     cuisine = restaurant_cuisine or "variada"
 
+    exclude_instruction = ""
+    if exclude_names:
+        exclude_instruction = f"\n⚠️ IMPORTANTE: Genera recetas COMPLETAMENTE NUEVAS y DIFERENTES a las siguientes (NO las repitas): {', '.join(exclude_names)}."
+
     prompt = f"""
 Eres el chef consultor de un {business_type} con cocina {cuisine}.
+{exclude_instruction}
 
 Ingredientes PRÓXIMOS A VENCER (urgente usar):
 {expiring_str}
@@ -222,11 +229,13 @@ Genera un plan completo anti-desperdicio. Responde SOLO en JSON válido:
   "tip": "Consejo adicional para maximizar el aprovechamiento"
 }}
 
-Genera mínimo 5 y máximo 10 daily_specials con nombres creativos y descripciones atractivas.
+Genera mínimo 5 y máximo 10 daily_specials con nombres creativos y descripciones atractivas. Debe haber variedad.
 """
 
     try:
-        text = _generate(prompt, temperature=0.6)
+        # Aumentamos temperatura a 0.8 para más creatividad/variedad si se piden "más opciones"
+        temp = 0.8 if exclude_names else 0.6
+        text = _generate(prompt, temperature=temp)
         if "```" in text:
             text = text.split("```")[1]
             if text.startswith("json"):

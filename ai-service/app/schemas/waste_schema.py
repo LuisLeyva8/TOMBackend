@@ -43,6 +43,10 @@ class WasteAlertRequest(BaseModel):
         None,
         description="Tipo de cocina: italiana, mexicana, etc."
     )
+    exclude_names: Optional[List[str]] = Field(
+        default=None,
+        description="Nombres de recetas a EVITAR para generar opciones nuevas"
+    )
 
 
 class WasteAlertResponse(BaseModel):

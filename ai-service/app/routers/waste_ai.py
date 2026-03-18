@@ -43,6 +43,7 @@ async def waste_alerts(request: WasteAlertRequest):
             all_inventory=inventory_dicts,
             business_type=request.business_type,
             restaurant_cuisine=request.restaurant_cuisine,
+            exclude_names=request.exclude_names,
         )
 
         # Normalizar daily_specials
