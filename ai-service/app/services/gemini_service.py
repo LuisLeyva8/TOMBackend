@@ -193,48 +193,59 @@ async def detect_waste_risk(
     """
     expiring_str = json.dumps(expiring_items, ensure_ascii=False)
     # Limitar el inventario a combinar para no rebasar cuotas
-    inventory_str = json.dumps(all_inventory[:15], ensure_ascii=False)
+    inventory_str = json.dumps(all_inventory[:30], ensure_ascii=False)
     cuisine = restaurant_cuisine or "variada"
 
     exclude_instruction = ""
     if exclude_names:
-        exclude_instruction = f"\n⚠️ IMPORTANTE: Genera recetas COMPLETAMENTE NUEVAS y DIFERENTES a las siguientes (NO las repitas): {', '.join(exclude_names)}."
+        exclude_instruction = f"""
+⚠️ REGLAS DE ORO PARA ESTA SOLICITUD (VARIEDAD OBLIGATORIA):
+- PROHIBIDO repetir o inspirarse en estas recetas anteriores: {', '.join(exclude_names)}.
+- PROHIBIDO usar palabras clave de esos nombres.
+- Genera ideas RADICALMENTE distintas (si antes era asado, ahora que sea frío; si antes era pasta, ahora que sea sopa).
+- Usa técnicas de cocción y presentaciones que no se hayan usado hoy.
+"""
 
     prompt = f"""
-Eres el chef consultor de un {business_type} con cocina {cuisine}.
+Eres el chef ejecutivo de un {business_type} con cocina {cuisine}. Tu misión es evitar el desperdicio con creatividad extrema.
 {exclude_instruction}
 
-Ingredientes PRÓXIMOS A VENCER (urgente usar):
+Ingredientes CRÍTICOS (próximos a vencer, úsalos como base):
 {expiring_str}
 
-Inventario disponible para combinar:
+Resto del Inventario (úsalo para complementar):
 {inventory_str}
 
-Genera un plan completo anti-desperdicio. Responde SOLO en JSON válido:
+Instrucciones para generar el plan anti-desperdicio:
+1. Analiza los ingredientes críticos y busca combinaciones NO CONVENCIONALES con el resto del inventario.
+2. Genera entre 5 y 10 "daily_specials". Cada uno DEBE tener un nombre único, atractivo y profesional.
+3. BAJO NINGUNA CIRCUNSTANCIA repitas o menciones recetas similares a las que están en la lista de excluidas.
+4. Queremos VARIEDAD: Si ya hiciste ensaladas, ahora sugiere platos fuertes, pastas, bocadillos o sopas.
+5. El tono debe ser de un Chef experto proponiendo soluciones brillantes.
+
+Responde ÚNICAMENTE en JSON válido:
 {{
-  "alert": "Resumen ejecutivo del riesgo (2-3 oraciones)",
+  "alert": "Diagnóstico rápido del riesgo (máx 2 oraciones)",
   "urgency": "alta|media|baja",
   "promotions": [
-    "Descripción de promoción 1 para usar los ingredientes en riesgo",
-    "Descripción de promoción 2"
+    "Promoción creativa 1",
+    "Promoción creativa 2"
   ],
   "daily_specials": [
     {{
-      "nombre": "Nombre del platillo especial",
-      "descripcion": "Descripción breve y apetitosa",
-      "ingredientes_clave": ["ingrediente1", "ingrediente2"],
+      "nombre": "Nombre sugerente",
+      "descripcion": "Descripción gourmet breve",
+      "ingredientes_clave": ["item1", "item2"],
       "precio_sugerido": 0.00
     }}
   ],
-  "tip": "Consejo adicional para maximizar el aprovechamiento"
+  "tip": "Truco de chef pro para conservar o usar estos insumos"
 }}
-
-Genera mínimo 5 y máximo 10 daily_specials con nombres creativos y descripciones atractivas. Debe haber variedad.
 """
 
     try:
-        # Aumentamos temperatura a 0.8 para más creatividad/variedad si se piden "más opciones"
-        temp = 0.8 if exclude_names else 0.6
+        # Aumentamos temperatura a 1.0 (máxima creatividad) para forzar variedad
+        temp = 1.0 if exclude_names else 0.7
         text = _generate(prompt, temperature=temp)
         if "```" in text:
             text = text.split("```")[1]
