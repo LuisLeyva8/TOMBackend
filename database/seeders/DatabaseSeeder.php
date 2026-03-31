@@ -18,6 +18,7 @@ class DatabaseSeeder extends Seeder
             DatosDemoSeeder::class, // 10 mesas + 16 productos del menú + 15 inventario
             ChefSuggestionSeeder::class, // Sugerencias iniciales del chef
             SampleDataSeeder::class, // Caja abierta y órdenes iniciales
+            ReportesSeeder::class,   // Datos históricos para reportes (últimos 30 días)
         ]);
 
         $this->command->info('');
