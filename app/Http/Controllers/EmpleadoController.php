@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * EmpleadoController
@@ -53,6 +54,15 @@ class EmpleadoController extends Controller
                 ->orderBy('u.nombre')
                 ->get();
 
+            // Obtener IDs de usuarios con huella registrada (solo si la tabla existe)
+            $usuariosConHuella = [];
+            if (Schema::hasTable('biometric_credentials')) {
+                $usuariosConHuella = DB::table('biometric_credentials')
+                    ->distinct()
+                    ->pluck('usuario_id')
+                    ->toArray();
+            }
+
             // Calcular stats de login por usuario
             $loginStats = DB::table('login_logs')
                 ->select(
@@ -64,10 +74,11 @@ class EmpleadoController extends Controller
                 ->get()
                 ->keyBy('usuario_id');
 
-            $empleados = $empleados->map(function ($e) use ($loginStats) {
+            $empleados = $empleados->map(function ($e) use ($loginStats, $usuariosConHuella) {
                 $stats = $loginStats->get($e->id);
                 $e->total_logins = $stats ? (int) $stats->total_logins : 0;
                 $e->intentos_fallidos = $stats ? (int) $stats->intentos_fallidos : 0;
+                $e->has_biometric = in_array($e->id, $usuariosConHuella);
 
                 // Transformar ruta relativa de foto a URL absoluta si es necesario
                 if ($e->foto && str_starts_with($e->foto, '/storage/')) {

@@ -17,6 +17,7 @@ use App\Http\Controllers\ConfiguracionController;
 use App\Http\Controllers\ChefSuggestionController;
 use App\Http\Controllers\PromocionController;
 use App\Http\Controllers\CustomerRequestController;
+use App\Http\Controllers\WebAuthnController;
 
 /* |============================================================================= | ServiCore — routes/api.php | | Equivalencias exactas: |   POST /api/login              ← /api/login_angular.php |   GET  /api/logout             ← /logout.php |   GET  /api/dashboard/stats    ← /api/get_dashboard_stats.php |   GET  /api/ordenes            ← /api/get_ordenes.php |   GET  /api/mesero/mesas       ← /api/mesero.php?action=get_mesas |   GET  /api/mesero/productos   ← /api/mesero.php?action=get_productos |   ... |============================================================================= */
 
@@ -180,7 +181,15 @@ Route::middleware('jwt')->group(function () {
     Route::post('/promociones/{id}/aprobar', [PromocionController::class, 'aprobar']);
     Route::post('/promociones/{id}/toggle-visible', [PromocionController::class, 'toggleVisible']);
     Route::delete('/promociones/{id}', [PromocionController::class, 'eliminar']);
+
+    // ── WebAuthn (Huella) ─────────────────────────────────────────────────────
+    Route::post('/webauthn/register-options', [WebAuthnController::class, 'registerOptions']);
+    Route::post('/webauthn/register-confirm', [WebAuthnController::class, 'registerConfirm']);
 });
+
+// ─── Rutas públicas de WebAuthn Login ────────────────────────────────────────
+Route::post('/webauthn/login-options', [WebAuthnController::class, 'loginOptions']);
+Route::post('/webauthn/login-confirm', [WebAuthnController::class, 'loginConfirm']);
 
 // ─── Rutas públicas de Customer Requests ─────────────────────────────────────
 Route::post('/public/request/{token}', [\App\Http\Controllers\CustomerRequestController::class, 'publicStore'])

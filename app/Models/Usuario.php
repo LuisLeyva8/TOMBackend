@@ -54,6 +54,11 @@ class Usuario extends Authenticatable
         return $this->hasMany(LoginLog::class, 'usuario_id');
     }
 
+    public function biometricCredentials(): HasMany
+    {
+        return $this->hasMany(BiometricCredential::class, 'usuario_id');
+    }
+
     // ── Helpers de rol ───────────────────────────────────────────────────────
 
     public function esAdmin(): bool
