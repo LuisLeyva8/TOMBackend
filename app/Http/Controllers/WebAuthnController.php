@@ -33,6 +33,11 @@ class WebAuthnController extends Controller
                 'name' => 'ServiCore POS',
                 'id' => $request->getHost(),
             ],
+            'authenticatorSelection' => [
+                'residentKey' => 'required',
+                'requireResidentKey' => true,
+                'userVerification' => 'preferred',
+            ],
             'pubKeyCredParams' => [
                 ['type' => 'public-key', 'alg' => -7], // ES256
                 ['type' => 'public-key', 'alg' => -257], // RS256
@@ -80,22 +85,31 @@ class WebAuthnController extends Controller
     public function loginOptions(Request $request)
     {
         $usuario = $request->input('usuario');
-        $user = Usuario::where('usuario', $usuario)->first();
+        $credentialId = $request->input('credential_id');
+        $credentials = collect();
 
-        if (!$user) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Usuario no encontrado'
-            ], 404);
-        }
-
-        $credentials = BiometricCredential::where('usuario_id', $user->id)->get();
-
-        if ($credentials->isEmpty()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Este usuario no tiene huellas registradas'
-            ], 400);
+        if ($usuario) {
+            $user = Usuario::where('usuario', $usuario)->first();
+            if (!$user) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Usuario no encontrado'
+                ], 404);
+            }
+            $credentials = BiometricCredential::where('usuario_id', $user->id)->get();
+            
+            if ($credentials->isEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Este usuario no tiene huellas registradas'
+                ], 400);
+            }
+        } elseif ($credentialId) {
+            // Si tenemos un ID específico guardado, lo usamos para forzar la pre-selección
+            $cred = BiometricCredential::where('credential_id', $credentialId)->first();
+            if ($cred) {
+                $credentials = collect([$cred]);
+            }
         }
 
         $challenge = Str::random(32);
@@ -123,22 +137,31 @@ class WebAuthnController extends Controller
         $assertion = $request->input('assertion'); // PublicKeyCredential JSON
 
         try {
-            $user = Usuario::where('usuario', $usuario)->first();
-            if (!$user) {
-                return response()->json(['success' => false, 'message' => 'Usuario no encontrado'], 404);
-            }
-
             if (!$assertion || !isset($assertion['id'])) {
                 return response()->json(['success' => false, 'message' => 'Datos de huella incompletos'], 400);
             }
 
-            // Simplificamos la búsqueda para ser más robustos con el ID
-            $credential = BiometricCredential::where('usuario_id', $user->id)
-                                              ->where('credential_id', $assertion['id'])
-                                              ->first();
+            $credential = null;
+            $user = null;
 
-            if (!$credential) {
-                return response()->json(['success' => false, 'message' => 'La huella no coincide con la registrada para este usuario'], 401);
+            if ($usuario) {
+                $user = Usuario::where('usuario', $usuario)->first();
+                if (!$user) {
+                    return response()->json(['success' => false, 'message' => 'Usuario no encontrado'], 404);
+                }
+                $credential = BiometricCredential::where('usuario_id', $user->id)
+                                                  ->where('credential_id', $assertion['id'])
+                                                  ->first();
+            } else {
+                // Identificación automática mediante el ID de la credencial
+                $credential = BiometricCredential::where('credential_id', $assertion['id'])->first();
+                if ($credential) {
+                    $user = $credential->usuario;
+                }
+            }
+
+            if (!$credential || !$user) {
+                return response()->json(['success' => false, 'message' => 'La huella no coincide o no está registrada'], 401);
             }
 
             // --- JWT Generation ---
@@ -172,7 +195,8 @@ class WebAuthnController extends Controller
                     'nombre' => $user->nombre_completo ?? $user->nombre,
                     'rol' => $user->categoria_id ?? 2,
                     'usuario' => $user->usuario,
-                    'foto_perfil' => $user->foto_perfil ? url($user->foto_perfil) : ($user->foto ? url($user->foto) : null)
+                    'foto_perfil' => $user->foto_perfil ? url($user->foto_perfil) : ($user->foto ? url($user->foto) : null),
+                    'last_credential_id' => $credential->credential_id ?? null
                 ]
             ]);
         } catch (\Exception $e) {
