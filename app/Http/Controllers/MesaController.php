@@ -293,8 +293,10 @@ class MesaController extends Controller
                 if ($mesa->estado !== Mesa::ESTADO_LIBRE) {
                     throw new \Exception("La mesa {$mesa->numero} ya no está disponible. Fue tomada por otro mesero.");
                 }
-                if (!is_null($mesa->mesero_id)) {
-                    throw new \Exception("La mesa {$mesa->numero} ya tiene un mesero asignado.");
+                
+                // Si la mesa ya tiene mesero asignado, verificar que sea el mismo que solicita
+                if (!is_null($mesa->mesero_id) && $mesa->mesero_id != $mesero_id) {
+                    throw new \Exception("La mesa {$mesa->numero} ya está asignada a otro mesero.");
                 }
             }
 

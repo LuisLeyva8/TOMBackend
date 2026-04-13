@@ -123,8 +123,8 @@ class OrderService
                 'comentarios' => ($orden->comentarios ? $orden->comentarios . "\n" : "") . "[Cancelada] Motivo: $motivo | $comentarios"
             ]);
 
-            // Release the table
-            Mesa::where('numero', $orden->mesa)->update(['estado' => Mesa::ESTADO_LIBRE]);
+            // Release the table properly
+            $this->liberarMesa($orden->mesa);
 
             // Cancel all items
             $orden->items()->update(['estado' => OrderStatus::CANCELADA->value]);
@@ -140,10 +140,15 @@ class OrderService
     /**
      * Cancel a single item from an order.
      */
-    public function cancelItem($orderId, $itemId, $motivo, $comentarios = null)
+    public function cancelItem($orderId, $productoId, $cantidad, $motivo, $comentarios = null, $userId = null)
     {
         $orden = Orden::findOrFail($orderId);
-        $item = $orden->items()->findOrFail($itemId);
+        
+        // Find the active item(s) for this product in the order
+        $item = $orden->items()
+            ->where('producto_id', $productoId)
+            ->where('estado', '!=', OrderStatus::CANCELADA->value)
+            ->firstOrFail();
 
         if ($item->estado === OrderStatus::CANCELADA->value) {
             throw new Exception("El producto ya está cancelado.");
@@ -151,15 +156,24 @@ class OrderService
 
         DB::beginTransaction();
         try {
-            $item->update(['estado' => OrderStatus::CANCELADA->value]);
+            // Business rule: Can we cancel only part of the quantity?
+            // If yes, we need logic for that. For now, we cancel the entire entry as requested or based on previous logic.
+            // But if the frontend sends quantity, we might want to split or just cancel this entry.
+            // Given the original code, it was cancelling the full item row found.
+            
+            $item->update([
+                'estado' => OrderStatus::CANCELADA->value,
+                'motivo_rechazo' => $motivo
+            ]);
 
-            // Recalculate total if necessary (business rule dependent)
-            // For now, we update the comments in the main order
-            $orden->comentarios .= "\n[Item Cancelado: " . ($item->producto ? $item->producto->nombre : ($item->nombre_libre ?: 'ID:'.$item->id)) . "] Motivo: $motivo";
+            // Update comments in the main order
+            $orden->comentarios = ($orden->comentarios ? $orden->comentarios . "\n" : "") . 
+                "[Item Cancelado: " . ($item->producto ? $item->producto->nombre : "Producto #$productoId") . "] " .
+                "Cant: $cantidad | Motivo: $motivo | $comentarios";
             
             // Subtract from total
             $precio = (float) ($item->precio_unitario ?: ($item->producto ? $item->producto->precio : $item->precio_libre));
-            $orden->total -= ($precio * $item->cantidad);
+            $orden->total -= ($precio * $cantidad); 
             $orden->save();
 
             DB::commit();
@@ -363,7 +377,8 @@ class OrderService
                 'metodo_pago' => strtolower($metodoPrincipal),
             ]);
 
-            Mesa::where('numero', $orden->mesa)->update(['estado' => Mesa::ESTADO_LIBRE]);
+            // Release the table properly
+            $this->liberarMesa($orden->mesa);
 
             DB::commit();
             return $orden;
@@ -372,6 +387,59 @@ class OrderService
             throw $e;
         }
     }
+
+    /**
+     * Helper to release a table and its associated sub-tables.
+     */
+    public function liberarMesa($mesa_num)
+    {
+        $mesaFisicaNum = (string)$mesa_num;
+        if (preg_match('/^(\d+)([A-Z]+)$/i', $mesaFisicaNum, $matches)) {
+            $mesaFisicaNum = $matches[1];
+
+            $activas = Orden::where('mesa', 'LIKE', $mesaFisicaNum . '%')
+                ->whereIn('estado', OrderStatus::activeStatuses())
+                ->count();
+
+            if ($activas > 0) return;
+        }
+
+        $mesa = Mesa::where('numero', $mesaFisicaNum)->whereNull('mesa_padre_id')->first()
+                ?? Mesa::where('numero', $mesaFisicaNum)->first();
+
+        if ($mesa) {
+            $check_res = DB::table('reservaciones')
+                ->where('mesa_id', $mesa->id)
+                ->where('estado', 'pendiente')
+                ->whereDate('fecha', Carbon::today())
+                ->exists();
+
+            $nuevo_estado = $check_res ? Mesa::ESTADO_RESERVADA : Mesa::ESTADO_LIBRE;
+
+            $negocio = DB::table('negocio')->first();
+            $esDinamica = $negocio && ($negocio->tipo_asignacion_mesas ?? 'estatica') === 'dinamica';
+
+            $mesa->update(['estado' => $nuevo_estado]);
+
+            if ($esDinamica) {
+                $mesa->update(['mesero_id' => null, 'mesa_padre_id' => null]);
+                Mesa::where('mesa_padre_id', $mesa->id)->update([
+                    'estado' => Mesa::ESTADO_LIBRE,
+                    'mesero_id' => null,
+                    'mesa_padre_id' => null
+                ]);
+            }
+
+            // Close reservations
+            DB::table('reservaciones')
+                ->where('mesa_id', $mesa->id)
+                ->where('estado', 'completada')
+                ->whereDate('fecha', Carbon::today())
+                ->whereNull('hora_salida')
+                ->update(['hora_salida' => Carbon::now()]);
+        }
+    }
+
 
     /**
      * Procesa un ítem (producto o promoción) para obtener su precio y datos.

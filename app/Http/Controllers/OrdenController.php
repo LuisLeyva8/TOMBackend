@@ -420,7 +420,9 @@ class OrdenController extends Controller
             }
 
             $orden->update(['estado' => OrderStatus::COMPLETADA->value, 'fecha_completado' => now()]);
-            Mesa::where('numero', $orden->mesa)->update(['estado' => Mesa::ESTADO_LIBRE]);
+            
+            // Release the table properly using the service
+            $this->orderService->liberarMesa($orden->mesa);
 
             $this->logActividad($request->user()->id ?? 0, "Completó orden $id", ['orden_id' => $id]);
 
