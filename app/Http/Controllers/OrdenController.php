@@ -127,13 +127,16 @@ class OrdenController extends Controller
         $negocio = DB::table('negocio')->first();
         $tipo_asignacion = $negocio->tipo_asignacion_mesas ?? 'estatica';
 
+        // Obtener todas las mesas para mostrar el QR de todas
         $todasLasMesas = Mesa::orderBy('numero', 'asc')->get();
 
-        // Si es mesero, filtrar según el tipo de asignación
-        $mesasFiltradas = $todasLasMesas;
-        if (!$this->isAdmin($user) && !$this->isCaja($user)) {
+        // Identificar qué mesas puede operar el mesero
+        $idsOperables = [];
+        if ($this->isAdmin($user) || $this->isCaja($user)) {
+            $idsOperables = $todasLasMesas->pluck('id')->toArray();
+        } else {
             if ($tipo_asignacion === 'dinamica') {
-                $mesasFiltradas = $todasLasMesas->filter(fn($m) => $m->mesero_id == $user->id);
+                $idsOperables = $todasLasMesas->filter(fn($m) => $m->mesero_id == $user->id)->pluck('id')->toArray();
             } else {
                 $mesasConOrdenHoy = Orden::where('mesero_id', $user->id)
                     ->whereIn('estado', OrderStatus::activeStatuses())
@@ -143,21 +146,25 @@ class OrdenController extends Controller
                     ->unique()
                     ->toArray();
 
-                $mesasFiltradas = $todasLasMesas->filter(function ($m) use ($user, $mesasConOrdenHoy) {
+                $idsOperables = $todasLasMesas->filter(function ($m) use ($user, $mesasConOrdenHoy) {
                     return $m->mesero_id == $user->id || in_array((string) $m->numero, $mesasConOrdenHoy);
-                });
+                })->pluck('id')->toArray();
             }
         }
 
         $mesasFinales = [];
         $mesasHijas = $todasLasMesas->whereNotNull('mesa_padre_id')->groupBy('mesa_padre_id');
 
-        foreach ($mesasFiltradas as $m) {
+        foreach ($todasLasMesas as $m) {
             if ($m->mesa_padre_id !== null) continue;
+            
+            // FILTRO CRÍTICO: Solo mostrar si el mesero tiene permiso de operar (sus mesas)
+            if (!in_array($m->id, $idsOperables)) continue;
 
             $mArray = $m->toArray();
             $mArray['numeroOriginal'] = (string) $m->numero;
             $mArray['capacidad'] = (int) ($m->capacidad ?? 4);
+            $mArray['puedo_operar'] = true; 
 
             if (isset($mesasHijas[$m->id])) {
                 foreach ($mesasHijas[$m->id] as $hija) {

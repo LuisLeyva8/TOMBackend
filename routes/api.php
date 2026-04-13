@@ -59,6 +59,8 @@ Route::middleware('jwt')->group(function () {
             Route::get('/activas', [OrdenController::class, 'activas']);
             Route::post('/limpiar-historial', [OrdenController::class, 'limpiarHistorial']);
             Route::get('/mesas/disponibles', [MesaController::class, 'getDisponibles']);
+            Route::get('/mesas/{id}/qr', [CustomerRequestController::class, 'getTableQrImage']);
+            Route::post('/mesas/{id}/generar-qr', [CustomerRequestController::class, 'generateTableQrToken']);
             Route::post('/abrir-mesa', [MesaController::class, 'abrirMesa']);
             Route::post('/cambiar-mesa', [MesaController::class, 'cambiarMesa']);
             Route::get('/promociones', [PromocionController::class, 'meseroIndex']);

@@ -21,10 +21,15 @@ class PublicMenuController extends Controller
         try {
             $negocio = Negocio::where('slug', $slug)->first();
 
+            // Fallback if slug not found or if requesting 'main'
+            if (!$negocio) {
+                $negocio = Negocio::first();
+            }
+
             if (!$negocio) {
                 return response()->json([
                     'error' => true,
-                    'message' => 'Restaurante no encontrado.'
+                    'message' => 'Configuración de negocio no encontrada.'
                 ], 404);
             }
 

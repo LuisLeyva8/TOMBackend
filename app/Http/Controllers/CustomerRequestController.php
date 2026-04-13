@@ -172,6 +172,47 @@ class CustomerRequestController extends Controller
             'qr_token' => $table->qr_token
         ]);
     }
+
+    /**
+     * Get QR image for a table.
+     */
+    public function getTableQrImage(Request $request, $tableId)
+    {
+        $user = $request->user();
+        $table = Mesa::findOrFail($tableId);
+
+        // Authorization: Admin, Cajero, or Mesero
+        if (!$user->esAdmin() && !$user->esCajero() && !$user->esMesero()) {
+            return response()->json(['message' => 'No autorizado'], 403);
+        }
+
+        if (!$table->qr_token) {
+            return response()->json(['message' => 'Esta mesa no tiene un token QR'], 404);
+        }
+
+        $frontendUrl = env('FRONTEND_URL', 'http://localhost:4200');
+        $qrData = $frontendUrl . "/w/" . $table->qr_token;
+        
+        // Use external API to generate image since we don't have a library
+        $qrUrl = "https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=" . urlencode($qrData);
+        
+        try {
+            $imageData = file_get_contents($qrUrl);
+            if ($imageData === false) {
+                throw new \Exception("Error fetching QR image");
+            }
+            $base64 = base64_encode($imageData);
+            return response()->json([
+                'error' => false,
+                'image' => 'data:image/png;base64,' . $base64,
+                'mesa' => $table->numero,
+                'token' => $table->qr_token
+            ]);
+        } catch (\Exception $e) {
+            return response()->json(['message' => 'Error al generar el QR: ' . $e->getMessage()], 500);
+        }
+    }
+
     /**
      * Admin: Invalidate QR token for a table.
      */
