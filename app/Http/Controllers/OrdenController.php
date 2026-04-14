@@ -130,6 +130,7 @@ class OrdenController extends Controller
         // Obtener todas las mesas para mostrar el QR de todas
         $todasLasMesas = Mesa::orderBy('numero', 'asc')->get();
 
+<<<<<<< HEAD
         // Identificar qué mesas puede operar el mesero
         $idsOperables = [];
         if ($this->isAdmin($user) || $this->isCaja($user)) {
@@ -151,11 +152,47 @@ class OrdenController extends Controller
                 })->pluck('id')->toArray();
             }
         }
+=======
+        // Si es mesero, filtrar según el tipo de asignación
+        $mesasParaVer = $todasLasMesas;
+        // Removido filtrado restrictivo: permitimos que todos vean el salón completo
+        // La lógica de quién puede operar se maneja con la flag "puedo_operar"
+>>>>>>> 60294ef (Fix: issue levantamiento)
 
         $mesasFinales = [];
         $mesasHijas = $todasLasMesas->whereNotNull('mesa_padre_id')->groupBy('mesa_padre_id');
 
+<<<<<<< HEAD
         foreach ($todasLasMesas as $m) {
+=======
+        // L-07: Obtener órdenes activas de hoy una sola vez para mapear rápido
+        $ord_res = Orden::whereIn('estado', OrderStatus::activeStatuses())
+            ->whereDate('fecha', Carbon::today())
+            ->orderBy('fecha', 'desc')
+            ->get();
+
+        $ordenes_activas = [];
+        foreach ($ord_res as $r) {
+            $mesa_num = (string) $r->mesa;
+            // Si la mesa tiene varios números (ej: "5, 6"), tomamos el primero como índice principal
+            $partes = explode(',', $mesa_num);
+            $indicePrincipal = trim($partes[0]);
+            
+            if (!isset($ordenes_activas[$indicePrincipal])) {
+                $ordenes_activas[$indicePrincipal] = [
+                    'orden_id' => (int) $r->id,
+                    'mesero_id' => $r->mesero_id, // Necesario para puedo_operar
+                    'estado' => $r->estado,
+                    'total' => (float) $r->total,
+                    'fecha' => $r->fecha,
+                    'comentarios' => $r->comentarios ?? '',
+                    'items_listos' => $r->items()->where('estado', OrderStatus::LISTO->value)->count(),
+                ];
+            }
+        }
+
+        foreach ($mesasParaVer as $m) {
+>>>>>>> 60294ef (Fix: issue levantamiento)
             if ($m->mesa_padre_id !== null) continue;
             
             // FILTRO CRÍTICO: Solo mostrar si el mesero tiene permiso de operar (sus mesas)
@@ -172,32 +209,32 @@ class OrdenController extends Controller
                     $mArray['capacidad'] += (int) ($hija->capacidad ?? 4);
                 }
             }
-            $mesasFinales[] = $mArray;
-        }
 
-        $ord_res = Orden::whereIn('estado', OrderStatus::activeStatuses())
-            ->whereDate('fecha', Carbon::today())
-            ->orderBy('fecha', 'desc')
-            ->get();
+            // L-07: Inyectar información de la orden activa
+            $ordenActiva = $ordenes_activas[$mArray['numeroOriginal']] ?? null;
+            $mArray['orden_activa'] = $ordenActiva;
 
-        $ordenes_activas = [];
-        foreach ($ord_res as $r) {
-            $mesa_num = (string) $r->mesa;
-            if (!isset($ordenes_activas[$mesa_num])) {
-                $ordenes_activas[$mesa_num] = [
-                    'orden_id' => (int) $r->id,
-                    'estado' => $r->estado,
-                    'total' => (float) $r->total,
-                    'fecha' => $r->fecha,
-                    'comentarios' => $r->comentarios ?? '',
-                    'items_listos' => $r->items()->where('estado', OrderStatus::LISTO->value)->count(),
-                ];
+            // L-07: Flag crítica "puedo_operar"
+            // Un mesero puede operar una mesa si:
+            // 1. Es Admin o Cajero
+            // 2. La mesa está libre (para abrirla)
+            // 3. La mesa está ocupada y él es el mesero asignado (a la mesa o a la orden)
+            
+            $puedo_operar = false;
+            if ($this->isAdmin($user) || $this->isCaja($user)) {
+                $puedo_operar = true;
+            } else {
+                if ($m->estado === Mesa::ESTADO_LIBRE) {
+                    $puedo_operar = true; // Cualquier mesero puede abrir una mesa libre
+                } else {
+                    // Si está ocupada, verificamos si es de él
+                    $puedo_operar = ($m->mesero_id == $user->id) || 
+                                    ($ordenActiva && $ordenActiva['mesero_id'] == $user->id);
+                }
             }
-        }
+            $mArray['puedo_operar'] = $puedo_operar;
 
-        foreach ($mesasFinales as $key => $m) {
-            $m['orden_activa'] = $ordenes_activas[$m['numeroOriginal']] ?? null;
-            $mesasFinales[$key] = $m;
+            $mesasFinales[] = $mArray;
         }
 
         return response()->json([
