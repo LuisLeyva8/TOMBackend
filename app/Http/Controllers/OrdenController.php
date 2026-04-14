@@ -120,51 +120,22 @@ class OrdenController extends Controller
         ]);
     }
 
-    // GET /api/mesero/mesas
     public function getMesas(Request $request)
     {
         $user = $request->user();
         $negocio = DB::table('negocio')->first();
         $tipo_asignacion = $negocio->tipo_asignacion_mesas ?? 'estatica';
 
-        // Obtener todas las mesas para mostrar el QR de todas
+        // Obtener todas las mesas para mostrar el salón completo
         $todasLasMesas = Mesa::orderBy('numero', 'asc')->get();
 
-<<<<<<< HEAD
-        // Identificar qué mesas puede operar el mesero
-        $idsOperables = [];
-        if ($this->isAdmin($user) || $this->isCaja($user)) {
-            $idsOperables = $todasLasMesas->pluck('id')->toArray();
-        } else {
-            if ($tipo_asignacion === 'dinamica') {
-                $idsOperables = $todasLasMesas->filter(fn($m) => $m->mesero_id == $user->id)->pluck('id')->toArray();
-            } else {
-                $mesasConOrdenHoy = Orden::where('mesero_id', $user->id)
-                    ->whereIn('estado', OrderStatus::activeStatuses())
-                    ->whereDate('fecha', Carbon::today())
-                    ->pluck('mesa')
-                    ->map(fn($mesa) => (string) trim(explode(',', (string) $mesa)[0]))
-                    ->unique()
-                    ->toArray();
-
-                $idsOperables = $todasLasMesas->filter(function ($m) use ($user, $mesasConOrdenHoy) {
-                    return $m->mesero_id == $user->id || in_array((string) $m->numero, $mesasConOrdenHoy);
-                })->pluck('id')->toArray();
-            }
-        }
-=======
-        // Si es mesero, filtrar según el tipo de asignación
-        $mesasParaVer = $todasLasMesas;
-        // Removido filtrado restrictivo: permitimos que todos vean el salón completo
+        // Si es mesero, permitimos que todos vean el salón completo
         // La lógica de quién puede operar se maneja con la flag "puedo_operar"
->>>>>>> 60294ef (Fix: issue levantamiento)
+        $mesasParaVer = $todasLasMesas;
 
         $mesasFinales = [];
         $mesasHijas = $todasLasMesas->whereNotNull('mesa_padre_id')->groupBy('mesa_padre_id');
 
-<<<<<<< HEAD
-        foreach ($todasLasMesas as $m) {
-=======
         // L-07: Obtener órdenes activas de hoy una sola vez para mapear rápido
         $ord_res = Orden::whereIn('estado', OrderStatus::activeStatuses())
             ->whereDate('fecha', Carbon::today())
@@ -192,16 +163,11 @@ class OrdenController extends Controller
         }
 
         foreach ($mesasParaVer as $m) {
->>>>>>> 60294ef (Fix: issue levantamiento)
             if ($m->mesa_padre_id !== null) continue;
             
-            // FILTRO CRÍTICO: Solo mostrar si el mesero tiene permiso de operar (sus mesas)
-            if (!in_array($m->id, $idsOperables)) continue;
-
             $mArray = $m->toArray();
             $mArray['numeroOriginal'] = (string) $m->numero;
             $mArray['capacidad'] = (int) ($m->capacidad ?? 4);
-            $mArray['puedo_operar'] = true; 
 
             if (isset($mesasHijas[$m->id])) {
                 foreach ($mesasHijas[$m->id] as $hija) {
