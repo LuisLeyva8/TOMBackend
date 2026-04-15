@@ -32,7 +32,7 @@ class InventarioController extends Controller
                 ->select(
                 'id', 'nombre', 'descripcion', 'cantidad', 'unidad_medida',
                 'precio_unitario', 'categoria', 'stock_minimo', 'fecha_actualizacion',
-                'proveedor', 'codigo', 'ubicacion'
+                'proveedor', 'codigo', 'ubicacion', 'fecha_caducidad', 'vincular_stock'
             );
 
             if ($request->filled('buscar')) {
@@ -130,11 +130,13 @@ class InventarioController extends Controller
             'precio_unitario' => 'required|numeric|min:0',
             'categoria' => 'required|string|max:50',
             'stock_minimo' => 'required|numeric|min:0',
+            'fecha_caducidad' => 'nullable|date',
+            'vincular_stock' => 'boolean',
         ]);
 
         try {
             $id = DB::table('inventario')->insertGetId(
-                $request->only(['nombre', 'descripcion', 'cantidad', 'unidad_medida', 'precio_unitario', 'categoria', 'stock_minimo', 'proveedor', 'codigo', 'ubicacion'])
+                $request->only(['nombre', 'descripcion', 'cantidad', 'unidad_medida', 'precio_unitario', 'categoria', 'stock_minimo', 'proveedor', 'codigo', 'ubicacion', 'fecha_caducidad', 'vincular_stock'])
             );
 
             $item = DB::table('inventario')->find($id);
@@ -152,7 +154,7 @@ class InventarioController extends Controller
     {
         try {
             DB::table('inventario')->where('id', $id)->update(
-                $request->only(['nombre', 'descripcion', 'cantidad', 'unidad_medida', 'precio_unitario', 'categoria', 'stock_minimo', 'proveedor', 'codigo', 'ubicacion'])
+                $request->only(['nombre', 'descripcion', 'cantidad', 'unidad_medida', 'precio_unitario', 'categoria', 'stock_minimo', 'proveedor', 'codigo', 'ubicacion', 'fecha_caducidad', 'vincular_stock'])
             );
 
             $item = DB::table('inventario')->find($id);
