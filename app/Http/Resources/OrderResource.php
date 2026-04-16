@@ -20,8 +20,11 @@ class OrderResource extends JsonResource
             'estado' => $this->estado,
             'total' => (float) $this->total,
             'fecha' => $this->fecha,
+            'fecha_formateada' => \Carbon\Carbon::parse($this->fecha)->format('d/m/Y H:i'),
             'comentarios' => $this->comentarios ?? '',
             'mesero_nombre' => $this->mesero->usuario ?? 'N/A',
+            'nombre_mesero' => $this->mesero->usuario ?? 'N/A',
+            'items_count' => (int) ($this->items_count ?? 0),
             'items' => OrderItemResource::collection($this->whenLoaded('items')),
         ];
     }
