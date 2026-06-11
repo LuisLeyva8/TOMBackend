@@ -1,15 +1,41 @@
-name: Publish TOMBackend to Docker Hub
+name: CI/CD TOMBackend
 
 on:
   push:
     branches:
       - main
+    paths:
+      - "app/**"
+      - "requirements*.txt"
+      - "tests/**"
+      - "scripts/**"
+      - "docker/**"
+      - ".github/workflows/publish.yml"
+  pull_request:
+    paths:
+      - "app/**"
+      - "requirements*.txt"
+      - "tests/**"
+      - "scripts/**"
   workflow_dispatch:
 
 jobs:
-  build-and-push:
+  test:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest tests -q
+      - run: python scripts/check_route_parity.py
 
+  build-and-push:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
