@@ -48,10 +48,9 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
+          no-cache: true
           tags: ${{ steps.meta_backend.outputs.tags }}
           labels: ${{ steps.meta_backend.outputs.labels }}
-          cache-from: type=registry,ref=${{ secrets.DOCKER_USERNAME }}/tomfrontend:buildcache
-          cache-to: type=registry,ref=${{ secrets.DOCKER_USERNAME }}/tomfrontend:buildcache,mode=max
 
       - name: Metadata AI Service
         id: meta_ai
