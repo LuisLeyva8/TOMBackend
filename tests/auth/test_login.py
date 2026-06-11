@@ -2,7 +2,7 @@ import pytest
 
 
 async def test_login_ok(client):
-    resp = await client.post("/api/login", json={"usuario": "admin", "password": "password"})
+    resp = await client.post("/api/login", data={"usuario": "admin", "password": "password"})
     assert resp.status_code == 200
     data = resp.json()
     assert data["success"] is True
@@ -12,7 +12,7 @@ async def test_login_ok(client):
 
 
 async def test_login_bad_password(client):
-    resp = await client.post("/api/login", json={"usuario": "admin", "password": "nope"})
+    resp = await client.post("/api/login", data={"usuario": "admin", "password": "nope"})
     assert resp.status_code == 401
     assert resp.json() == {"success": False, "message": "Credenciales incorrectas"}
 
