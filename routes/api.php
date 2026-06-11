@@ -19,7 +19,7 @@ use App\Http\Controllers\PromocionController;
 use App\Http\Controllers\CustomerRequestController;
 use App\Http\Controllers\WebAuthnController;
 
-/* |============================================================================= | ServiCore — routes/api.php | | Equivalencias exactas: |   POST /api/login              ← /api/login_angular.php |   GET  /api/logout             ← /logout.php |   GET  /api/dashboard/stats    ← /api/get_dashboard_stats.php |   GET  /api/ordenes            ← /api/get_ordenes.php |   GET  /api/mesero/mesas       ← /api/mesero.php?action=get_mesas |   GET  /api/mesero/productos   ← /api/mesero.php?action=get_productos |   ... |============================================================================= */
+/* |============================================================================= | TOM — routes/api.php | | Equivalencias exactas: |   POST /api/login              ← /api/login_angular.php |   GET  /api/logout             ← /logout.php |   GET  /api/dashboard/stats    ← /api/get_dashboard_stats.php |   GET  /api/ordenes            ← /api/get_ordenes.php |   GET  /api/mesero/mesas       ← /api/mesero.php?action=get_mesas |   GET  /api/mesero/productos   ← /api/mesero.php?action=get_productos |   ... |============================================================================= */
 
 // ─── Rutas públicas ──────────────────────────────────────────────────────────
 Route::post('/login', [AuthController::class, 'login']);

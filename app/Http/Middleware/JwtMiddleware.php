@@ -12,7 +12,7 @@ class JwtMiddleware
 {
     private function getSecret(): string
     {
-        return env('JWT_SECRET', 'ServiCore_SecretKey2026!');
+        return env('JWT_SECRET', 'TOM_SecretKey2026!');
     }
 
     public function handle(Request $request, Closure $next): Response

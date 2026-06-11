@@ -30,7 +30,7 @@ class WebAuthnController extends Controller
                 'displayName' => $user->nombre,
             ],
             'rp' => [
-                'name' => 'ServiCore POS',
+                'name' => 'TOM POS',
                 'id' => $request->getHost(),
             ],
             'authenticatorSelection' => [
@@ -210,7 +210,7 @@ class WebAuthnController extends Controller
 
     private function createJWT($payload)
     {
-        $secret = env('JWT_SECRET', 'ServiCore_SecretKey2026!');
+        $secret = env('JWT_SECRET', 'TOM_SecretKey2026!');
         $header = json_encode(['typ' => 'JWT', 'alg' => 'HS256']);
         $base64UrlHeader = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode($header));
         $base64UrlPayload = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode(json_encode($payload)));

@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * FASe 4 — Roles del sistema
  *
- * Crea las 4 categorías (roles) del sistema ServiCore.
+ * Crea las 4 categorías (roles) del sistema TOM.
  * Estas replican exactamente los category_id del backend PHP original:
  *   1 = Administrador
  *   2 = Mesero

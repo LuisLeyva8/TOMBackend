@@ -1,6 +1,6 @@
 """
 app/main.py
-Punto de entrada del AI Engine de ServiCore.
+Punto de entrada del AI Engine de TOM.
 FastAPI + CORS + Routers + Health check
 """
 import logging

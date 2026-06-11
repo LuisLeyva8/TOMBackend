@@ -5,7 +5,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Migration: Crear tablas del core del sistema ServiCore
+ * Migration: Crear tablas del core del sistema TOM
  *
  * Basado en el schema REAL de: /sql/pos_database_completo.sql
  *

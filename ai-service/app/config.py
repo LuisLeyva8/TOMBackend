@@ -13,7 +13,7 @@ class Settings:
         "http://localhost:4200"
     ).split(",")
 
-    APP_NAME: str = "ServiCore AI Engine"
+    APP_NAME: str = "TOM AI Engine"
     APP_VERSION: str = "1.0.0"
     APP_DESCRIPTION: str = (
         "Microservicio de Inteligencia Artificial para restaurantes. "

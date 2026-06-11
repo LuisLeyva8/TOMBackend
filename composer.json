@@ -1,7 +1,7 @@
 {
-    "name": "servicore/laravel",
+    "name": "TOM/laravel",
     "type": "project",
-    "description": "ServiCore Backend - Sistema POS Restaurante en Laravel 11",
+    "description": "TOM Backend - Sistema POS Restaurante en Laravel 11",
     "keywords": [
         "framework",
         "laravel",

@@ -120,7 +120,7 @@ class ReporteController extends Controller
                 break;
         }
 
-        $html = "<html><head><title>Reporte ServiCore</title><style>
+        $html = "<html><head><title>Reporte TOM</title><style>
             body { font-family: Arial, sans-serif; padding: 40px; color: #333; }
             h1 { color: #1e293b; border-bottom: 2px solid #f97316; padding-bottom: 10px; }
             .kpi { display: flex; gap: 20px; margin-bottom: 30px; }
@@ -177,7 +177,7 @@ class ReporteController extends Controller
             $html .= "</tbody></table>";
         }
 
-        $html .= "<div class='footer'>Generado por ServiCore - " . Carbon::now()->format('d/m/Y H:i') . "</div></body></html>";
+        $html .= "<div class='footer'>Generado por TOM - " . Carbon::now()->format('d/m/Y H:i') . "</div></body></html>";
 
         return response($html);
     }

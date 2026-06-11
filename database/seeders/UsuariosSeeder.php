@@ -42,7 +42,7 @@ class UsuariosSeeder extends Seeder
             [
                 'usuario' => 'admin',
                 'nombre' => 'Administrador Principal',
-                'email' => 'admin@servicore.com',
+                'email' => 'admin@TOM.com',
                 'telefono' => null,
                 'password' => Hash::make('password'),
                 'categoria_id' => 1,
@@ -52,7 +52,7 @@ class UsuariosSeeder extends Seeder
             [
                 'usuario' => 'mesero1',
                 'nombre' => 'Mesero Uno',
-                'email' => 'mesero1@servicore.com',
+                'email' => 'mesero1@TOM.com',
                 'telefono' => null,
                 'password' => Hash::make('password'),
                 'categoria_id' => 2,
@@ -62,7 +62,7 @@ class UsuariosSeeder extends Seeder
             [
                 'usuario' => 'cocinero1',
                 'nombre' => 'Cocinero Uno',
-                'email' => 'cocinero1@servicore.com',
+                'email' => 'cocinero1@TOM.com',
                 'telefono' => null,
                 'password' => Hash::make('password'),
                 'categoria_id' => 3,
@@ -72,7 +72,7 @@ class UsuariosSeeder extends Seeder
             [
                 'usuario' => 'cajero1',
                 'nombre' => 'Cajero Uno',
-                'email' => 'cajero1@servicore.com',
+                'email' => 'cajero1@TOM.com',
                 'telefono' => null,
                 'password' => Hash::make('password'),
                 'categoria_id' => 4,

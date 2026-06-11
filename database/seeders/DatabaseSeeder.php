@@ -22,7 +22,7 @@ class DatabaseSeeder extends Seeder
         ]);
 
         $this->command->info('');
-        $this->command->info('🍽  Migración ServiCore lista.');
+        $this->command->info('🍽  Migración TOM lista.');
         $this->command->info('   Servidor: php artisan serve');
         $this->command->info('   API base: http://localhost:8000/api/');
     }
