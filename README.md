@@ -1,89 +1,110 @@
-# ServiCore-Laravel (Backend Principal)
+# TOM Backend (Python)
 
-## Descripción
-El motor principal del sistema ServiCore, construido en **Laravel 11** con **MariaDB**, encargado de la lógica de negocio, control de inventario, gestión de órdenes y autenticación segura con **Sanctum**.
+Reimplementación del backend Laravel del POS de restaurante en FastAPI + SQLAlchemy
+2.x + Pydantic v2, con paridad total de contrato API contra la misma base de datos
+MariaDB/MySQL (`pos_restaurante`).
 
-## Arquitectura
-Este backend expone una API REST consumida principalmente por el **Frontend Angular**.
-Se conecta a la base de datos MariaDB para persistencia de datos.
+Documentación completa en `docs/`:
 
-## Requisitos
-- **PHP** 8.2+
-- **Composer** 2.6+
-- **MariaDB** 10.11+
-- **Docker** (opcional para ejecutar con docker-compose)
+- `01-architecture.md` — stack, decisiones, estructura de capas
+- `02-dependency-map.md` — dependencias externas y entre módulos
+- `03-migration-plan.md` — estrategia, fases, reglas de paridad, rollback
+- `04-risks-improvements.md` — riesgos, deuda Laravel encontrada y decisiones
+- `05-endpoint-inventory.md` — inventario completo de rutas (fuente de paridad)
+- `CONVENTIONS.md` — reglas de código por capa
 
-## Variables de entorno (.env)
-
-Debes crear un archivo `.env` basado en `.env.example`:
+## Desarrollo local
 
 ```bash
-cp .env.example .env
-php artisan key:generate
+python -m venv .venv
+.venv/Scripts/pip install -r requirements-dev.txt   # Windows
+cp .env.example .env                                 # ajustar DATABASE_URL
+.venv/Scripts/uvicorn app.main:app --reload --port 8000
 ```
 
-Variables clave:
-- `DB_HOST`: Host de tu MariaDB (ej. `localhost` o `db` si usas Docker).
-- `FRONTEND_URL`: URL donde corre tu Angular (ej. `http://localhost:4200`).
-- `AI_SERVICE_URL`: URL del microservicio de IA (ej. `http://localhost:8001`).
-
----
-
-## Configuración para Desarrollo Local
-
-1. Instalar dependencias:
-   ```bash
-   composer install
-   ```
-2. Configurar Base de Datos:
-   - Crea la base de datos en MariaDB (ej. `pos_restaurante`).
-   - Configura las credenciales en tu `.env`.
-3. Ejecutar Migraciones y Seeds:
-   ```bash
-   php artisan migrate --seed
-   ```
-4. Ejecutar Servidor:
-   ```bash
-   php artisan serve --port=8000
-   ```
-   El backend estará disponible en: `http://localhost:8000`
-
----
-
-## Uso con Túneles (ngrok / cloudflared)
-Si necesitas exponer el backend a internet:
-
-1. Ejecuta el túnel:
-   ```bash
-   cloudflared tunnel --url http://localhost:8000
-   cloudflared tunnel --url http://localhost:8001
-   ```
-2. Toma la URL generada (ej. `https://xxxx.trycloudflare.com`).
-3. Actualiza en el **Frontend Angular (environment.ts)** la variable `apiUrl` con esta nueva URL.
-4. Actualiza en este backend el `.env`:
-   ```bash
-   SANCTUM_STATEFUL_DOMAINS=tu-dominio-frontend.com
-   CORS_ALLOWED_ORIGINS=https://tu-dominio-frontend.com
-   ```
-
----
-
-## Configuración para Producción
-1. Configura `APP_ENV=production` y `APP_DEBUG=false`.
-2. Ejecuta: `php artisan config:cache && php artisan route:cache`.
-3. Configura Nginx o Apache para servir la carpeta `/public`.
-4. Asegúrate de configurar un cron job para `php artisan schedule:run`.
-
----
-
-## Ejecución con Docker (Simplificado)
-Este proyecto incluye un `docker-compose.yml` que levanta el Backend, la Base de Datos y el Microservicio de IA:
+## Tests y verificación
 
 ```bash
-docker compose up -d
-
-docker exec pos_backend_laravel php artisan migrate:fresh --seed
-
-
+.venv/Scripts/python -m pytest tests -q             # suite completa (SQLite en memoria)
+.venv/Scripts/python scripts/check_route_parity.py  # paridad de rutas vs Laravel
 ```
-Nota: Requiere que tengas Docker y Docker Compose instalados.
+
+## Docker
+
+```bash
+docker compose up --build      # backend :8000, MariaDB :3317, ai-service :8001
+```
+
+### Base de datos — arranque automático
+
+Al levantar con `docker compose up --build`, el contenedor ejecuta automáticamente:
+1. `alembic upgrade head` — crea/actualiza tablas
+2. `python scripts/seed.py` — inserta categorias y usuarios por defecto (si no existen)
+
+**Usuarios por defecto** (password: `password`):
+
+| usuario | nombre | rol |
+|---------|--------|-----|
+| `admin` | Administrador Principal | Administrador |
+| `mesero1` | Mesero Uno | Mesero |
+| `cocinero1` | Cocinero Uno | Cocinero |
+| `cajero1` | Cajero Uno | Cajero |
+
+### Datos ficticios para pruebas
+
+```bash
+# Inserta mesas, productos, inventario, 30 días de órdenes, cortes de caja, etc.
+docker exec pos_backend_python python scripts/demo.py
+
+# Borra y re-inserta todo (útil para reiniciar el estado)
+docker exec pos_backend_python python scripts/demo.py --force
+```
+
+Replica exactamente el `DatosDemoSeeder + ReportesSeeder` de Laravel:
+- 10 mesas, 16 productos, 15 items de inventario
+- ~150 órdenes históricas (30 días, 3-8 por día)
+- Mermas, movimientos de inventario, cancelaciones, cortes de caja
+
+---
+
+### Si la migración/seed no corre automáticamente
+
+```bash
+# Crear tablas (solo si no existen)
+docker exec pos_backend_python alembic upgrade head
+
+# Insertar datos por defecto
+docker exec pos_backend_python python scripts/seed.py
+
+# Con negocio base adicional
+docker exec pos_backend_python python scripts/seed.py --demo
+```
+
+### Opción alternativa: importar dump de Laravel
+
+```bash
+# Puerto 3317 expuesto en el host
+mysql -h 127.0.0.1 -P 3317 -u pos_user -ppos2024 pos_restaurante < dump.sql
+
+# Marcar alembic al día (sin re-correr nada)
+docker exec pos_backend_python alembic stamp head
+```
+
+> Cutover desde Laravel: el volumen de MariaDB del compose original se llama
+> `pos_db_laravel_data` con prefijo del proyecto raíz. Para reutilizar los datos,
+> ejecutar este compose desde la raíz del repo con `-p` igual al proyecto original,
+> o declarar el volumen como `external`.
+
+### Migraciones posteriores
+
+```bash
+# Después de cambiar modelos SQLAlchemy
+docker exec pos_backend_python alembic revision --autogenerate -m "descripcion"
+docker exec pos_backend_python alembic upgrade head
+```
+
+## Autenticación
+
+JWT HS256 compatible con Laravel (mismo secreto `JWT_SECRET`, mismos claims, 8 h).
+Mejoras sobre Laravel sin romper contrato: blacklist de tokens ahora sí se valida
+en cada request y los passwords MD5 legacy se re-hashean a bcrypt al hacer login.

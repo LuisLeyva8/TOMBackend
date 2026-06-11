@@ -1,39 +1,8 @@
-/node_modules
-/public/hot
-/public/storage
-/storage/*.key
-/vendor
+.venv/
+__pycache__/
+*.pyc
 .env
-.env.backup
-.env.production
-.phpunit.result.cache
-docker-compose.override.yml
-user.ini
-
-# Laravel specific
-/storage/app/public/*
-!/storage/app/public/.gitignore
-/storage/framework/cache/data/*
-!/storage/framework/cache/data/.gitignore
-/storage/framework/sessions/*
-!/storage/framework/sessions/.gitignore
-/storage/framework/testing/*
-!/storage/framework/testing/.gitignore
-/storage/framework/views/*
-!/storage/framework/views/.gitignore
-/storage/logs/*
-!/storage/logs/.gitignore
-
-# IDEs
-.idea/
-.vscode/
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-
-# Microservicio IA
-ai-service/__pycache__/
-ai-service/venv/
-ai-service/.env
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+storage/
