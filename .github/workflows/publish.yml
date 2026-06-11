@@ -4,13 +4,6 @@ on:
   push:
     branches:
       - main
-    paths:
-      - "app/**"
-      - "requirements*.txt"
-      - "tests/**"
-      - "scripts/**"
-      - "docker/**"
-      - ".github/workflows/publish.yml"
   pull_request:
     paths:
       - "app/**"
