@@ -37,7 +37,7 @@ jobs:
         id: meta_backend
         uses: docker/metadata-action@v5
         with:
-          images: ${{ secrets.DOCKER_USERNAME }}/servicore-backend
+          images: ${{ secrets.DOCKER_USERNAME }}/tomfrontend
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=${{ steps.pkg_version.outputs.version }}
@@ -50,8 +50,8 @@ jobs:
           push: true
           tags: ${{ steps.meta_backend.outputs.tags }}
           labels: ${{ steps.meta_backend.outputs.labels }}
-          cache-from: type=registry,ref=${{ secrets.DOCKER_USERNAME }}/servicore-backend:buildcache
-          cache-to: type=registry,ref=${{ secrets.DOCKER_USERNAME }}/servicore-backend:buildcache,mode=max
+          cache-from: type=registry,ref=${{ secrets.DOCKER_USERNAME }}/tomfrontend:buildcache
+          cache-to: type=registry,ref=${{ secrets.DOCKER_USERNAME }}/tomfrontend:buildcache,mode=max
 
       - name: Metadata AI Service
         id: meta_ai
