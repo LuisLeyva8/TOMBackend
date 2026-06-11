@@ -1,4 +1,4 @@
-FROM php:8.3-apache
+FROM php:8.4-apache
 
 # ─── Sistema ────────────────────────────────────────────────────────────────
 RUN apt-get update && apt-get install -y \
@@ -48,5 +48,8 @@ RUN mkdir -p storage/framework/views \
     && chown -R www-data:www-data storage bootstrap/cache \
     && chmod -R 775              storage bootstrap/cache
 
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
 EXPOSE 80
-CMD ["apache2-foreground"]
+CMD ["/usr/local/bin/docker-entrypoint.sh"]
