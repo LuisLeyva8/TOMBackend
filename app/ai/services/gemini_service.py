@@ -9,15 +9,22 @@ from google import genai
 from google.genai import types
 from app.core.config import get_settings
 
-settings = get_settings()
 logger = logging.getLogger(__name__)
 
-# Cliente único del SDK nuevo
-_client = genai.Client(api_key=settings.gemini_api_key)
+_client: genai.Client | None = None
+
+
+def _get_client() -> genai.Client:
+    global _client
+    if _client is None:
+        settings = get_settings()
+        _client = genai.Client(api_key=settings.gemini_api_key)
+    return _client
 
 
 def _generate(prompt: str, temperature: float = 0.7, use_search: bool = False) -> str:
     """Genera texto con Gemini usando el nuevo SDK google-genai."""
+    settings = get_settings()
     tools = None
     if use_search:
         tools = [types.Tool(google_search=types.GoogleSearch())]
@@ -25,7 +32,7 @@ def _generate(prompt: str, temperature: float = 0.7, use_search: bool = False) -
         temperature=temperature,
         tools=tools,
     )
-    response = _client.models.generate_content(
+    response = _get_client().models.generate_content(
         model=settings.gemini_model,
         contents=prompt,
         config=config,

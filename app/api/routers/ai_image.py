@@ -16,8 +16,14 @@ from app.core.config import get_settings
 logger = logging.getLogger(__name__)
 router = register(APIRouter(prefix="/ai", tags=["AI - Generación de Imágenes"]))
 
-_settings = get_settings()
-_client = genai.Client(api_key=_settings.gemini_api_key)
+_client: genai.Client | None = None
+
+
+def _get_client() -> genai.Client:
+    global _client
+    if _client is None:
+        _client = genai.Client(api_key=get_settings().gemini_api_key)
+    return _client
 
 
 class EnhanceResponse(BaseModel):
@@ -44,8 +50,8 @@ async def enhance_image(
     )
 
     try:
-        response = _client.models.generate_content(
-            model=_settings.image_gen_model,
+        response = _get_client().models.generate_content(
+            model=get_settings().image_gen_model,
             contents=full_prompt,
             config=types.GenerateContentConfig(
                 response_modalities=["TEXT", "IMAGE"]
