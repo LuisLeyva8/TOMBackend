@@ -1,5 +1,5 @@
 {
-    "name": "TOM/laravel",
+    "name": "tom-backend",
     "type": "project",
     "description": "TOM Backend - Sistema POS Restaurante en Laravel 11",
     "keywords": [
