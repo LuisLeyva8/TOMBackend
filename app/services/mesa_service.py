@@ -1,8 +1,10 @@
+import asyncio
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.events import manager
 from app.domain.exceptions import BusinessRuleError, DomainError
 from app.models import Usuario
 from app.repositories.mesas_repository import MesasRepository
@@ -67,6 +69,7 @@ class MesaService:
 
         mesa_id = await self._repo.crear_mesa(numero, capacidad)
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Mesa creada correctamente.", "id": mesa_id}
 
     async def actualizar_estado(
@@ -89,11 +92,13 @@ class MesaService:
             user_id, f"Actualizó estado de mesa {mesa_id} a {estado}", {"estado": estado}, ip
         )
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Estado de mesa actualizado."}
 
     async def eliminar(self, mesa_id: int) -> dict[str, Any]:
         await self._repo.eliminar_mesa(mesa_id)
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Mesa eliminada correctamente."}
 
     async def actualizar_propiedades(
@@ -116,6 +121,7 @@ class MesaService:
         if valores:
             await self._repo.actualizar_mesa(mesa_id, valores)
             await self._repo.commit()
+            asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Mesa actualizada."}
 
     async def asignar_mesero(self, mesa_id: int, mesero_id: int | None) -> dict[str, Any]:
@@ -124,6 +130,7 @@ class MesaService:
 
         await self._repo.actualizar_mesa(mesa_id, {"mesero_id": mesero_id})
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Mesa asignada correctamente."}
 
     async def reasignar_mesero(self, mesa_id: int, mesero_id: int) -> dict[str, Any]:
@@ -135,6 +142,7 @@ class MesaService:
         if mesa:
             await self._repo.transferir_ordenes_activas(str(mesa.numero), mesero_id)
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Mesa reasignada y órdenes transferidas correctamente."}
 
     async def disponibles(self, user: Usuario) -> dict[str, Any]:
@@ -200,6 +208,7 @@ class MesaService:
             )
 
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         await self._log(
             mesero_id,
             f"Abrió mesa {primary_numero}",
@@ -294,6 +303,7 @@ class MesaService:
             )
 
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Cambio de mesa realizado con éxito."}
 
     async def fusionar_mesas(
@@ -388,6 +398,7 @@ class MesaService:
             ip,
         )
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {
             "error": False,
             "message": f"Mesa {origen.numero} fusionada con la mesa {destino.numero}.",
@@ -428,6 +439,7 @@ class MesaService:
             ip,
         )
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": f"Mesa {mesa.numero} separada de la agrupación."}
 
     async def _log(self, user_id: int, accion: str, detalles: Any, ip: str | None) -> None:

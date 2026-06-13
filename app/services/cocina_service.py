@@ -1,7 +1,9 @@
+import asyncio
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.events import manager
 from app.core.timeutils import now_mx
 from app.domain.exceptions import BusinessRuleError, NotFoundError
 from app.models import Usuario
@@ -105,6 +107,8 @@ class CocinaService:
             ip,
         )
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("cocina", {"type": "cocina_update"}))
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Estado actualizado correctamente", "nuevo_estado": body.estado}
 
     async def rechazar_item(
@@ -144,6 +148,8 @@ class CocinaService:
             ip,
         )
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("cocina", {"type": "cocina_update"}))
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {
             "error": False,
             "message": f"Se notificó al mesero y se canceló el producto ({producto.nombre})",
@@ -181,6 +187,8 @@ class CocinaService:
             await self._repo.set_estado_orden(body.orden_id, "listo")
 
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("cocina", {"type": "cocina_update"}))
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Se notificó al mesero y se marcaron los platillos como listos"}
 
     async def revertir_item(
@@ -188,4 +196,5 @@ class CocinaService:
     ) -> dict[str, Any]:
         await self._repo.revertir_item(body.orden_id, body.item_id)
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("cocina", {"type": "cocina_update"}))
         return {"error": False, "message": "El platillo regresó a estado de preparación"}

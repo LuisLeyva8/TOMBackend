@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import secrets
 from typing import Any
@@ -6,6 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.events import manager
 from app.core.timeutils import now_mx
 from app.models import CustomerRequest, Mesa, Usuario
 
@@ -86,6 +88,17 @@ class CustomerRequestsService:
         self._session.add(cr)
         await self._session.flush()
         await self._session.commit()
+        asyncio.create_task(manager.broadcast(f"requests:{waiter.id}", {
+            "type": "request_new",
+            "data": {
+                "id": cr.id,
+                "waiter_id": cr.waiter_id,
+                "table_id": cr.table_id,
+                "request_type": cr.request_type,
+                "message": cr.message,
+                "status": cr.status,
+            },
+        }))
         return {
             "message": "Solicitud enviada con éxito",
             "data": {

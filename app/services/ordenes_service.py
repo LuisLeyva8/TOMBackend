@@ -1,9 +1,11 @@
+import asyncio
 import re
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.events import manager
 from app.core.serialization import fmt_datetime
 from app.core.timeutils import now_mx
 from app.domain.exceptions import BusinessRuleError, ForbiddenError, NotFoundError
@@ -279,6 +281,8 @@ class OrdenesService:
         orden = await self._repo.crear_orden(user.id, mesa, comentarios, total, items_data)
         self._repo.log_actividad(user.id, f"Creó orden para mesa {mesa}", {"mesa": mesa, "orden_id": orden.id}, ip)
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("cocina", {"type": "cocina_update"}))
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Orden creada exitosamente", "orden_id": orden.id, "total": float(orden.total)}
 
     async def agregar_items(
@@ -303,6 +307,8 @@ class OrdenesService:
         await self._repo.agregar_items(orden, items_data, total_adicional)
         self._repo.log_actividad(user_id, f"Agregó items a orden {orden_id}", {"orden_id": orden_id}, ip)
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("cocina", {"type": "cocina_update"}))
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         nuevo_total = float(Decimal(str(orden.total)) + total_adicional)
         return {"error": False, "message": "Productos agregados correctamente", "total": nuevo_total}
 
@@ -327,6 +333,8 @@ class OrdenesService:
         await self._repo.liberar_mesa(orden.mesa, dinamica)
         self._repo.log_actividad(user.id, f"Canceló orden {orden_id}", {"orden_id": orden_id}, ip)
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("cocina", {"type": "cocina_update"}))
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Orden cancelada correctamente"}
 
     async def cancelar_item(
@@ -334,6 +342,8 @@ class OrdenesService:
     ) -> dict[str, Any]:
         nuevo_total = await self._repo.cancelar_item_activo(orden_id, producto_id, cantidad, motivo, comentarios, user_id)
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("cocina", {"type": "cocina_update"}))
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Producto cancelado correctamente", "nuevo_total": float(nuevo_total)}
 
     async def cerrar_cuenta(self, orden_id: int) -> dict[str, Any]:
@@ -353,6 +363,7 @@ class OrdenesService:
             )
         await self._repo.set_estado_orden(orden_id, "por_pagar")
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Cuenta cerrada y lista para cobrar"}
 
     async def dividir_cuenta(
@@ -425,6 +436,7 @@ class OrdenesService:
             {"comentarios": f"Cuenta dividida en {len(nuevas_ordenes)} subcuentas.", "total": Decimal("0.00")},
         )
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Cuenta dividida con éxito", "nuevas_ordenes": nuevas_ordenes}
 
     async def completar(self, orden_id: int, user_id: int, ip: str | None) -> dict[str, Any]:
@@ -438,6 +450,7 @@ class OrdenesService:
         await self._repo.liberar_mesa(orden.mesa, dinamica)
         self._repo.log_actividad(user_id, f"Completó orden {orden_id}", {"orden_id": orden_id}, ip)
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Orden completada y mesa liberada"}
 
     async def generar_precuenta(self, orden_id: int) -> dict[str, Any]:
@@ -470,6 +483,7 @@ class OrdenesService:
             orden_id, "precuenta", {"subtotal": subtotal, "descuento_monto": descuento, "total": total}
         )
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         mesero = orden.mesero
         return {
             "error": False,
@@ -528,6 +542,7 @@ class OrdenesService:
             },
         )
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {
             "error": False,
             "message": "Pago capturado correctamente. Esperando confirmación en caja.",
@@ -561,6 +576,7 @@ class OrdenesService:
         dinamica = await self._repo.get_tipo_asignacion() == "dinamica"
         await self._repo.liberar_mesa(orden.mesa, dinamica)
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Orden cobrada exitosamente", "total": float(orden.total)}
 
     async def get_metodos_pago(self) -> dict[str, Any]:
@@ -586,8 +602,12 @@ class OrdenesService:
         if pendientes == 0:
             await self._repo.set_estado_orden(orden_id, "entregado")
             await self._repo.commit()
+            asyncio.create_task(manager.broadcast("cocina", {"type": "cocina_update"}))
+            asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
             return {"error": False, "message": "Producto entregado. Orden completa entregada.", "orden_entregada": True}
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("cocina", {"type": "cocina_update"}))
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Producto marcado como entregado.", "orden_entregada": False}
 
     async def entregar_todo(self, orden_id: int) -> dict[str, Any]:
@@ -596,6 +616,8 @@ class OrdenesService:
         if pendientes == 0:
             await self._repo.set_estado_orden(orden_id, "entregado")
         await self._repo.commit()
+        asyncio.create_task(manager.broadcast("cocina", {"type": "cocina_update"}))
+        asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
         return {"error": False, "message": "Todos los productos listos han sido entregados"}
 
     async def acusar_notificacion(self, orden_id: int) -> dict[str, Any]:
