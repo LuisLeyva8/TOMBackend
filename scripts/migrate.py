@@ -20,7 +20,9 @@ def has_version_files() -> bool:
 
 
 def alembic(*args: str) -> tuple[int, str]:
-    result = subprocess.run(["alembic", *args], capture_output=True, text=True)
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", *args], capture_output=True, text=True
+    )
     output = (result.stdout + result.stderr).strip()
     if output:
         print(output)
@@ -38,6 +40,16 @@ _LONGTEXT_COLUMNS = [
 # Columnas que pueden faltar en tablas existentes (ADD COLUMN si no existe).
 _MISSING_COLUMNS = [
     ("productos", "show_in_menu", "TINYINT(1) NOT NULL DEFAULT 0"),
+    ("ordenes", "descuento_tipo", "VARCHAR(20) NULL"),
+    ("ordenes", "descuento_valor", "DECIMAL(10,2) NULL"),
+    ("ordenes", "descuento_monto", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
+    ("historial_ordenes", "descuento", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
+    ("grupos_modificadores", "promocion_id", "BIGINT NULL"),
+]
+
+# Columnas que deben aceptar NULL en tablas existentes (MODIFY si son NOT NULL).
+_NULLABLE_COLUMNS = [
+    ("grupos_modificadores", "producto_id", "BIGINT NULL"),
 ]
 
 
@@ -47,6 +59,7 @@ async def create_all() -> None:
         await conn.run_sync(Base.metadata.create_all)
         await _fix_longtext_columns(conn)
         await _add_missing_columns(conn)
+        await _fix_nullable_columns(conn)
     await engine.dispose()
     print("Tables created via create_all.")
 
@@ -56,6 +69,7 @@ async def fix_existing_columns() -> None:
     async with engine.begin() as conn:
         await _fix_longtext_columns(conn)
         await _add_missing_columns(conn)
+        await _fix_nullable_columns(conn)
     await engine.dispose()
 
 
@@ -75,6 +89,22 @@ async def _add_missing_columns(conn) -> None:
             print(f"  ADD COLUMN {table}.{column}")
 
 
+async def _fix_nullable_columns(conn) -> None:
+    from sqlalchemy import text as sa_text
+    for table, column, definition in _NULLABLE_COLUMNS:
+        row = await conn.execute(sa_text(
+            "SELECT IS_NULLABLE FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA = DATABASE() "
+            "AND TABLE_NAME = :t AND COLUMN_NAME = :c"
+        ), {"t": table, "c": column})
+        result = row.fetchone()
+        if result and result[0].upper() == "NO":
+            await conn.execute(sa_text(
+                f"ALTER TABLE `{table}` MODIFY COLUMN `{column}` {definition}"
+            ))
+            print(f"  MODIFY {table}.{column} -> NULLABLE")
+
+
 async def _fix_longtext_columns(conn) -> None:
     from sqlalchemy import text as sa_text
     for table, column, col_type in _LONGTEXT_COLUMNS:
@@ -89,7 +119,7 @@ async def _fix_longtext_columns(conn) -> None:
             await conn.execute(sa_text(
                 f"ALTER TABLE `{table}` MODIFY COLUMN `{column}` {col_type} NULL"
             ))
-            print(f"  ALTER {table}.{column} → {col_type}")
+            print(f"  ALTER {table}.{column} -> {col_type}")
 
 
 def main() -> None:

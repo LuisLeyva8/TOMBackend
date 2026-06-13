@@ -2,14 +2,17 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from app.api.deps import CurrentUser, get_current_user
+from app.api.deps import CurrentUser, get_current_user, require_roles
 from app.api.routers import register
 from app.dependencies.services import service
+from app.domain.roles import Rol
 from app.services.ordenes_service import OrdenesService
 
 router = register(APIRouter(tags=["ordenes"], dependencies=[Depends(get_current_user)]))
 
 OrdenesServiceDep = Annotated[OrdenesService, Depends(service(OrdenesService))]
+MeseroOAdmin = Depends(require_roles(Rol.ADMIN, Rol.MESERO))
+CajeroOAdmin = Depends(require_roles(Rol.ADMIN, Rol.CAJERO))
 
 
 # --- Historia de órdenes ---
@@ -88,6 +91,51 @@ async def cancelar_item(
     comentarios = body.get("comentarios")
     ip = request.client.host if request.client else None
     return await svc.cancelar_item(orden_id, producto_id, cantidad, motivo, comentarios, user.id, ip)
+
+
+@router.post("/ordenes/{orden_id}/mover-items", dependencies=[MeseroOAdmin])
+async def mover_items(
+    orden_id: int,
+    request: Request,
+    user: CurrentUser,
+    svc: OrdenesServiceDep,
+) -> dict[str, Any]:
+    body = await request.json()
+    mesa_destino_id = int(body.get("mesa_destino_id", 0))
+    items = body.get("items", [])
+    ip = request.client.host if request.client else None
+    return await svc.mover_items(orden_id, mesa_destino_id, items, user, ip)
+
+
+@router.post("/ordenes/{orden_id}/aplicar-descuento", dependencies=[CajeroOAdmin])
+async def aplicar_descuento(
+    orden_id: int,
+    request: Request,
+    user: CurrentUser,
+    svc: OrdenesServiceDep,
+) -> dict[str, Any]:
+    body = await request.json()
+    tipo = body.get("tipo", "")
+    valor = float(body.get("valor", 0))
+    motivo = body.get("motivo")
+    ip = request.client.host if request.client else None
+    return await svc.aplicar_descuento(orden_id, tipo, valor, motivo, user, ip)
+
+
+@router.post("/ordenes/{orden_id}/quitar-descuento", dependencies=[CajeroOAdmin])
+async def quitar_descuento(
+    orden_id: int,
+    request: Request,
+    user: CurrentUser,
+    svc: OrdenesServiceDep,
+) -> dict[str, Any]:
+    ip = request.client.host if request.client else None
+    return await svc.quitar_descuento(orden_id, user, ip)
+
+
+@router.get("/ordenes/{orden_id}/descuentos")
+async def listar_descuentos(orden_id: int, svc: OrdenesServiceDep) -> dict[str, Any]:
+    return await svc.listar_descuentos(orden_id)
 
 
 @router.post("/ordenes/{orden_id}/cerrar-cuenta")

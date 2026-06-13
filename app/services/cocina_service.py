@@ -23,6 +23,7 @@ class CocinaService:
         ordenes_rows = await self._repo.ordenes_en_cocina()
         orden_ids = [r.id for r in ordenes_rows]
         items_rows = await self._repo.items_de_ordenes(orden_ids) if orden_ids else []
+        mods_map = await self._repo.modificadores_de_items([r.item_id for r in items_rows])
 
         items_por_orden: dict[int, list[dict[str, Any]]] = {}
         for item in items_rows:
@@ -35,6 +36,8 @@ class CocinaService:
                     "item_estado": item.item_estado,
                     "nombre": item.nombre,
                     "precio": float(item.precio),
+                    "notas": item.notas,
+                    "modificadores": mods_map.get(item.item_id, []),
                 }
             )
 

@@ -38,7 +38,7 @@ docker compose up --build      # backend :8000, MariaDB :3317, ai-service :8001
 ### Base de datos — arranque automático
 
 Al levantar con `docker compose up --build`, el contenedor ejecuta automáticamente:
-1. `alembic upgrade head` — crea/actualiza tablas
+1. `python scripts/migrate.py` — crea/actualiza tablas (usa alembic si hay migraciones, `create_all` si no)
 2. `python scripts/seed.py` — inserta categorias y usuarios por defecto (si no existen)
 
 **Usuarios por defecto** (password: `password`):
@@ -71,7 +71,7 @@ Replica exactamente el `DatosDemoSeeder + ReportesSeeder` de Laravel:
 
 ```bash
 # Crear tablas (solo si no existen)
-docker exec pos_backend_python alembic upgrade head
+docker exec pos_backend_python python scripts/migrate.py
 
 # Insertar datos por defecto
 docker exec pos_backend_python python scripts/seed.py

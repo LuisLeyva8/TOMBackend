@@ -7,7 +7,7 @@ from sqlalchemy import Row, String, cast, collate, delete, func, or_, select, up
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.timeutils import now_mx, today_mx
-from app.models import LogActividad, Mesa, Negocio, Orden, Usuario
+from app.models import LogActividad, Mesa, MovimientoMesa, Negocio, Orden, OrdenItem, Usuario
 
 # Estados que Laravel considera "activos" al cascadar/transferir órdenes de una mesa.
 ESTADOS_ORDEN_ACTIVA = ["pendiente", "preparacion", "preparando", "listo", "entregado", "por_pagar"]
@@ -212,6 +212,51 @@ class MesasRepository:
             .where(Orden.id == orden_id)
             .values(mesa=mesa_numero, mesa_id=mesa_id)
             .execution_options(synchronize_session=False)
+        )
+
+    async def mesas_hijas(self, mesa_padre_id: int) -> Sequence[Mesa]:
+        return (
+            (await self._session.execute(select(Mesa).where(Mesa.mesa_padre_id == mesa_padre_id)))
+            .scalars()
+            .all()
+        )
+
+    async def reasignar_items_de_orden(self, orden_origen_id: int, orden_destino_id: int) -> None:
+        await self._session.execute(
+            update(OrdenItem)
+            .where(OrdenItem.orden_id == orden_origen_id)
+            .values(orden_id=orden_destino_id)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def actualizar_orden(self, orden_id: int, valores: dict[str, Any]) -> None:
+        await self._session.execute(
+            update(Orden)
+            .where(Orden.id == orden_id)
+            .values(**valores)
+            .execution_options(synchronize_session=False)
+        )
+
+    def insertar_movimiento_mesa(
+        self,
+        *,
+        orden_id: int | None,
+        mesa_origen: str,
+        mesa_destino: str,
+        tipo: str,
+        usuario_id: int,
+        detalles: Any = None,
+    ) -> None:
+        self._session.add(
+            MovimientoMesa(
+                orden_id=orden_id,
+                mesa_origen=mesa_origen,
+                mesa_destino=mesa_destino,
+                tipo=tipo,
+                usuario_id=usuario_id,
+                detalles=detalles,
+                fecha=now_mx(),
+            )
         )
 
     def log_actividad(self, user_id: int, accion: str, detalles: Any, ip: str | None) -> None:

@@ -9,10 +9,12 @@ from app.domain.roles import Rol
 from app.schemas.mesas import (
     AbrirMesaRequest,
     CambiarMesaRequest,
+    FusionarMesasRequest,
     MesaAsignarRequest,
     MesaCreateRequest,
     MesaEstadoRequest,
     MesaReasignarRequest,
+    SepararMesaRequest,
 )
 from app.services.mesa_service import MesaService
 
@@ -20,6 +22,7 @@ router = register(APIRouter(tags=["mesas"], dependencies=[Depends(get_current_us
 
 MesaServiceDep = Annotated[MesaService, Depends(service(MesaService))]
 AdminOnly = Depends(require_roles(Rol.ADMIN))
+MeseroOAdmin = Depends(require_roles(Rol.ADMIN, Rol.MESERO))
 
 
 @router.get("/mesas")
@@ -78,6 +81,34 @@ async def abrir_mesa(
     return await svc.abrir_mesa(body.mesa_ids, body.personas, user, ip)
 
 
-@router.post("/mesero/cambiar-mesa")
-async def cambiar_mesa(body: CambiarMesaRequest, svc: MesaServiceDep) -> dict[str, Any]:
-    return await svc.cambiar_mesa(body.mesa_actual_id, body.nueva_mesa_id, body.nuevas_mesas_ids)
+@router.post("/mesero/cambiar-mesa", dependencies=[MeseroOAdmin])
+async def cambiar_mesa(
+    body: CambiarMesaRequest,
+    request: Request,
+    user: CurrentUser,
+    svc: MesaServiceDep,
+) -> dict[str, Any]:
+    ip = request.client.host if request.client else None
+    return await svc.cambiar_mesa(body.mesa_actual_id, body.nueva_mesa_id, body.nuevas_mesas_ids, user, ip)
+
+
+@router.post("/mesero/mesas/fusionar", dependencies=[MeseroOAdmin])
+async def fusionar_mesas(
+    body: FusionarMesasRequest,
+    request: Request,
+    user: CurrentUser,
+    svc: MesaServiceDep,
+) -> dict[str, Any]:
+    ip = request.client.host if request.client else None
+    return await svc.fusionar_mesas(body.mesa_origen_id, body.mesa_destino_id, user, ip)
+
+
+@router.post("/mesero/mesas/separar", dependencies=[MeseroOAdmin])
+async def separar_mesa(
+    body: SepararMesaRequest,
+    request: Request,
+    user: CurrentUser,
+    svc: MesaServiceDep,
+) -> dict[str, Any]:
+    ip = request.client.host if request.client else None
+    return await svc.separar_mesa(body.mesa_id, user, ip)

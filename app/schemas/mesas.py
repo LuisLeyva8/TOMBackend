@@ -27,3 +27,12 @@ class CambiarMesaRequest(BaseModel):
     mesa_actual_id: int
     nueva_mesa_id: int | None = None
     nuevas_mesas_ids: list[int] | None = None
+
+
+class FusionarMesasRequest(BaseModel):
+    mesa_origen_id: int
+    mesa_destino_id: int
+
+
+class SepararMesaRequest(BaseModel):
+    mesa_id: int

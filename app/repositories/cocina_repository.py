@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.timeutils import now_mx, today_mx
 from app.models import CancelacionItem, LogActividad, Mesa, Orden, OrdenItem, Producto, Usuario
+from app.repositories.common import modificadores_de_items
 
 
 class CocinaRepository:
@@ -59,6 +60,7 @@ class CocinaRepository:
                     Producto.id.label("producto_id"),
                     OrdenItem.cantidad,
                     OrdenItem.estado.label("item_estado"),
+                    OrdenItem.notas,
                     Producto.nombre,
                     Producto.precio,
                 )
@@ -69,6 +71,9 @@ class CocinaRepository:
                 )
             )
         ).all()
+
+    async def modificadores_de_items(self, item_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+        return await modificadores_de_items(self._session, item_ids)
 
     async def lock_orden(self, orden_id: int) -> Orden | None:
         return await self._session.scalar(

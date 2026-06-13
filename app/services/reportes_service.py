@@ -304,6 +304,7 @@ class ReportesService:
         if orden is None:
             raise NotFoundError("Orden no encontrada", body={"error": True, "message": "Orden no encontrada"})
         items = await self._repo.items_ticket(orden_id)
+        mods_map = await self._repo.modificadores_de_items([r.item_id for r in items])
         mesero = await self._repo.usuario_de_orden(orden.mesero_id)
         await self._repo.marcar_ticket_generado(orden_id)
         await self._repo.commit()
@@ -312,9 +313,13 @@ class ReportesService:
                 "cantidad": r.cantidad,
                 "producto_nombre": r.producto_nombre,
                 "producto_precio": float(r.producto_precio) if r.producto_precio else 0.0,
+                "notas": r.notas,
+                "modificadores": mods_map.get(r.item_id, []),
             }
             for r in items
         ]
+        descuento = float(orden.descuento_monto or 0)
+        subtotal = float(orden.subtotal or 0) or (float(orden.total) + descuento - float(orden.propina_monto or 0))
         return {
             "error": False,
             "orden": {
@@ -322,6 +327,11 @@ class ReportesService:
                 "mesa": orden.mesa,
                 "mesero": mesero,
                 "fecha": fmt_datetime(orden.fecha),
+                "subtotal": subtotal,
+                "descuento_tipo": orden.descuento_tipo,
+                "descuento_valor": float(orden.descuento_valor) if orden.descuento_valor is not None else None,
+                "descuento": descuento,
+                "propina": float(orden.propina_monto or 0),
                 "total": float(orden.total),
                 "items": items_data,
             },

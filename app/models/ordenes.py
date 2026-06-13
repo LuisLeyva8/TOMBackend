@@ -22,6 +22,9 @@ class Orden(Base):
     estado: Mapped[str] = mapped_column(String(50), default="pendiente")
     total: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
     subtotal: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
+    descuento_tipo: Mapped[str | None] = mapped_column(String(20))
+    descuento_valor: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    descuento_monto: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
     propina_monto: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
     propina_porcentaje: Mapped[str | None] = mapped_column(String(20))
     pagos_detalle: Mapped[Any | None] = mapped_column(JSON)
@@ -54,6 +57,31 @@ class OrdenItem(Base):
 
     orden: Mapped[Orden] = relationship(back_populates="items")
     producto: Mapped[Producto | None] = relationship(lazy="joined")
+    modificadores: Mapped[list["OrdenItemModificador"]] = relationship(
+        back_populates="item", lazy="selectin", cascade="all, delete-orphan"
+    )
+
+
+class OrdenItemModificador(Base):
+    """Snapshot de los modificadores elegidos para un item de orden.
+
+    Guarda nombre y precio al momento de ordenar para que cambios posteriores
+    en el catálogo de modificadores no alteren órdenes históricas.
+    """
+
+    __tablename__ = "orden_item_modificadores"
+
+    id: Mapped[intpk]
+    orden_item_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("orden_items.id", ondelete="CASCADE")
+    )
+    modificador_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("modificadores.id", ondelete="SET NULL")
+    )
+    nombre: Mapped[str] = mapped_column(String(100))
+    precio_extra: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
+
+    item: Mapped[OrdenItem] = relationship(back_populates="modificadores")
 
 
 class DetalleOrden(Base):
@@ -92,6 +120,7 @@ class HistorialOrden(Base):
     num_items: Mapped[int | None] = mapped_column(Integer)
     total: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
     subtotal: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
+    descuento: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
     propina: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
     metodos_pago: Mapped[Any | None] = mapped_column(JSON)
     metodo_pago: Mapped[str | None] = mapped_column(String(50))

@@ -275,7 +275,9 @@ class ReportesRepository:
     async def items_ticket(self, orden_id: int) -> list[Row[Any]]:
         stmt = (
             select(
+                OrdenItem.id.label("item_id"),
                 OrdenItem.cantidad,
+                OrdenItem.notas,
                 func.coalesce(Producto.nombre, OrdenItem.nombre_libre).label("producto_nombre"),
                 func.coalesce(OrdenItem.precio_unitario, Producto.precio).label(
                     "producto_precio"
@@ -286,6 +288,11 @@ class ReportesRepository:
             .where(OrdenItem.orden_id == orden_id, OrdenItem.estado != "cancelado")
         )
         return list((await self._session.execute(stmt)).all())
+
+    async def modificadores_de_items(self, item_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+        from app.repositories.common import modificadores_de_items
+
+        return await modificadores_de_items(self._session, item_ids)
 
     async def usuario_de_orden(self, mesero_id: int | None) -> str | None:
         if mesero_id is None:

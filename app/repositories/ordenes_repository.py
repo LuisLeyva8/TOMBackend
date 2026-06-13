@@ -9,19 +9,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.timeutils import now_mx, today_mx
 from app.models import (
     CancelacionItem,
+    DescuentoAplicado,
     Facturacion,
+    GrupoModificador,
     HistorialOrden,
     LogActividad,
     Mesa,
     MetodoPago,
+    MovimientoItemMesa,
     Negocio,
     Orden,
     OrdenItem,
+    OrdenItemModificador,
     Producto,
     Promocion,
     Reservacion,
     Usuario,
 )
+from app.repositories.common import modificadores_de_items
 
 ESTADOS_ACTIVOS = ["pendiente", "preparacion", "preparando", "listo", "entregado", "por_pagar", "precuenta", "pago_capturado"]
 ESTADOS_TERMINALES = ["completada", "cancelada", "cancelado"]
@@ -256,6 +261,33 @@ class OrdenesRepository:
             ).all()
         )
 
+    async def _insertar_item(self, orden_id: int, it: dict[str, Any]) -> OrdenItem:
+        item = OrdenItem(
+            orden_id=orden_id,
+            producto_id=it.get("producto_id"),
+            promo_id=it.get("promo_id"),
+            nombre_libre=it.get("nombre_libre"),
+            precio_libre=it.get("precio_libre"),
+            cantidad=it["cantidad"],
+            precio_unitario=it.get("precio_unitario"),
+            notas=it.get("notas"),
+            estado=it.get("estado", "pendiente"),
+        )
+        self._session.add(item)
+        modificadores = it.get("modificadores") or []
+        if modificadores:
+            await self._session.flush()
+            for mod in modificadores:
+                self._session.add(
+                    OrdenItemModificador(
+                        orden_item_id=item.id,
+                        modificador_id=mod.get("modificador_id"),
+                        nombre=mod["nombre"],
+                        precio_extra=Decimal(str(mod.get("precio_extra", 0))),
+                    )
+                )
+        return item
+
     async def crear_orden(
         self,
         mesero_id: int,
@@ -276,36 +308,14 @@ class OrdenesRepository:
         await self._session.flush()
 
         for it in items_data:
-            self._session.add(
-                OrdenItem(
-                    orden_id=orden.id,
-                    producto_id=it.get("producto_id"),
-                    promo_id=it.get("promo_id"),
-                    nombre_libre=it.get("nombre_libre"),
-                    precio_libre=it.get("precio_libre"),
-                    cantidad=it["cantidad"],
-                    precio_unitario=it.get("precio_unitario"),
-                    estado="pendiente",
-                )
-            )
+            await self._insertar_item(orden.id, it)
         return orden
 
     async def agregar_items(
         self, orden: Orden, items_data: list[dict[str, Any]], total_adicional: Decimal
     ) -> None:
         for it in items_data:
-            self._session.add(
-                OrdenItem(
-                    orden_id=orden.id,
-                    producto_id=it.get("producto_id"),
-                    promo_id=it.get("promo_id"),
-                    nombre_libre=it.get("nombre_libre"),
-                    precio_libre=it.get("precio_libre"),
-                    cantidad=it["cantidad"],
-                    precio_unitario=it.get("precio_unitario"),
-                    estado="pendiente",
-                )
-            )
+            await self._insertar_item(orden.id, it)
         await self._session.execute(
             update(Orden)
             .where(Orden.id == orden.id)
@@ -364,6 +374,19 @@ class OrdenesRepository:
                 .where(
                     OrdenItem.orden_id == orden_id,
                     OrdenItem.estado.notin_(["entregado", "cancelada", "cancelado"]),
+                )
+            )
+            or 0
+        )
+
+    async def contar_items_activos(self, orden_id: int) -> int:
+        return int(
+            await self._session.scalar(
+                select(func.count())
+                .select_from(OrdenItem)
+                .where(
+                    OrdenItem.orden_id == orden_id,
+                    OrdenItem.estado.notin_(["cancelada", "cancelado"]),
                 )
             )
             or 0
@@ -535,6 +558,7 @@ class OrdenesRepository:
                 num_items=num_items,
                 total=orden.total,
                 subtotal=orden.subtotal or orden.total,
+                descuento=orden.descuento_monto or Decimal("0.00"),
                 propina=orden.propina_monto,
                 metodos_pago=metodos_resumen,
                 metodo_pago=metodo_principal.lower(),
@@ -596,6 +620,196 @@ class OrdenesRepository:
             .where(Usuario.id == user_id)
             .values(limpiar_historial_at=now_mx())
             .execution_options(synchronize_session=False)
+        )
+
+    # --- Modificadores ---
+
+    async def grupos_modificadores_por_producto(
+        self, producto_ids: list[int]
+    ) -> dict[int, list[GrupoModificador]]:
+        """Grupos activos (con sus modificadores) agrupados por producto."""
+        if not producto_ids:
+            return {}
+        from sqlalchemy.orm import selectinload
+
+        grupos = (
+            (
+                await self._session.execute(
+                    select(GrupoModificador)
+                    .options(selectinload(GrupoModificador.modificadores))
+                    .where(
+                        GrupoModificador.producto_id.in_(producto_ids),
+                        GrupoModificador.activo == 1,
+                    )
+                    .order_by(GrupoModificador.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        resultado: dict[int, list[GrupoModificador]] = {}
+        for g in grupos:
+            resultado.setdefault(g.producto_id, []).append(g)
+        return resultado
+
+    async def grupos_modificadores_por_promocion(
+        self, promo_ids: list[int]
+    ) -> dict[int, list[GrupoModificador]]:
+        """Grupos activos (con sus modificadores) agrupados por promoción."""
+        if not promo_ids:
+            return {}
+        from sqlalchemy.orm import selectinload
+
+        grupos = (
+            (
+                await self._session.execute(
+                    select(GrupoModificador)
+                    .options(selectinload(GrupoModificador.modificadores))
+                    .where(
+                        GrupoModificador.promocion_id.in_(promo_ids),
+                        GrupoModificador.activo == 1,
+                    )
+                    .order_by(GrupoModificador.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        resultado: dict[int, list[GrupoModificador]] = {}
+        for g in grupos:
+            resultado.setdefault(g.promocion_id, []).append(g)
+        return resultado
+
+    async def modificadores_de_items(self, item_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+        return await modificadores_de_items(self._session, item_ids)
+
+    # --- Mover items entre mesas ---
+
+    async def get_item(self, item_id: int) -> OrdenItem | None:
+        return await self._session.scalar(
+            select(OrdenItem).where(OrdenItem.id == item_id).with_for_update()
+        )
+
+    async def reasignar_item(self, item_id: int, orden_destino_id: int) -> None:
+        await self._session.execute(
+            update(OrdenItem)
+            .where(OrdenItem.id == item_id)
+            .values(orden_id=orden_destino_id)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def set_cantidad_item(self, item_id: int, cantidad: int) -> None:
+        await self._session.execute(
+            update(OrdenItem)
+            .where(OrdenItem.id == item_id)
+            .values(cantidad=cantidad)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def orden_activa_en_mesa(self, mesa_numero: str) -> Orden | None:
+        return await self._session.scalar(
+            select(Orden)
+            .where(
+                Orden.mesa == mesa_numero,
+                Orden.estado.in_(ESTADOS_ACTIVOS),
+                func.date(Orden.fecha) == today_mx().strftime("%Y-%m-%d"),
+            )
+            .order_by(Orden.fecha.desc())
+            .limit(1)
+        )
+
+    async def get_mesa_por_id(self, mesa_id: int) -> Mesa | None:
+        return await self._session.get(Mesa, mesa_id)
+
+    async def ocupar_mesa(self, mesa_id: int, mesero_id: int | None) -> None:
+        vals: dict[str, Any] = {"estado": "ocupada"}
+        if mesero_id is not None:
+            vals["mesero_id"] = mesero_id
+        await self._session.execute(
+            update(Mesa)
+            .where(Mesa.id == mesa_id)
+            .values(**vals)
+            .execution_options(synchronize_session=False)
+        )
+
+    def insertar_movimiento_item(
+        self,
+        *,
+        orden_origen_id: int,
+        orden_destino_id: int,
+        mesa_origen: str,
+        mesa_destino: str,
+        producto_id: int | None,
+        descripcion: str | None,
+        cantidad: int,
+        usuario_id: int,
+    ) -> None:
+        self._session.add(
+            MovimientoItemMesa(
+                orden_origen_id=orden_origen_id,
+                orden_destino_id=orden_destino_id,
+                mesa_origen=mesa_origen,
+                mesa_destino=mesa_destino,
+                producto_id=producto_id,
+                descripcion=descripcion,
+                cantidad=cantidad,
+                usuario_id=usuario_id,
+                fecha=now_mx(),
+            )
+        )
+
+    # --- Descuentos ---
+
+    def insertar_descuento(
+        self,
+        *,
+        orden_id: int,
+        tipo: str,
+        valor: Decimal,
+        monto: Decimal,
+        subtotal_previo: Decimal,
+        total_final: Decimal,
+        usuario_id: int,
+        motivo: str | None,
+        estado: str = "activo",
+    ) -> None:
+        self._session.add(
+            DescuentoAplicado(
+                orden_id=orden_id,
+                tipo=tipo,
+                valor=valor,
+                monto=monto,
+                subtotal_previo=subtotal_previo,
+                total_final=total_final,
+                usuario_id=usuario_id,
+                motivo=motivo,
+                estado=estado,
+                fecha=now_mx(),
+            )
+        )
+
+    async def descuentos_de_orden(self, orden_id: int) -> list[Row[Any]]:
+        return list(
+            (
+                await self._session.execute(
+                    select(
+                        DescuentoAplicado.id,
+                        DescuentoAplicado.tipo,
+                        DescuentoAplicado.valor,
+                        DescuentoAplicado.monto,
+                        DescuentoAplicado.subtotal_previo,
+                        DescuentoAplicado.total_final,
+                        DescuentoAplicado.usuario_id,
+                        DescuentoAplicado.motivo,
+                        DescuentoAplicado.estado,
+                        DescuentoAplicado.fecha,
+                        Usuario.usuario.label("usuario_nombre"),
+                    )
+                    .outerjoin(Usuario, DescuentoAplicado.usuario_id == Usuario.id)
+                    .where(DescuentoAplicado.orden_id == orden_id)
+                    .order_by(DescuentoAplicado.fecha.desc())
+                )
+            ).all()
         )
 
     def log_actividad(self, user_id: int, accion: str, detalles: Any, ip: str | None) -> None:

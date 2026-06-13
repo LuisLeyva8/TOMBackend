@@ -7,10 +7,11 @@ from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
 from app.core.timeutils import now_mx
-from app.models import Promocion
+from app.models import GrupoModificador, Promocion
 
 
 def _storage_url(base_url: str, path: str | None) -> str | None:
@@ -202,4 +203,43 @@ class PromocionesService:
                     continue
             result.append(self._serialize(p, base_url))
 
+        grupos_por_promo = await self._grupos_modificadores([p["id"] for p in result])
+        for p in result:
+            p["grupos_modificadores"] = grupos_por_promo.get(p["id"], [])
+
         return {"error": False, "promociones": result}
+
+    async def _grupos_modificadores(self, promo_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+        """Grupos de modificadores activos (con sus opciones activas) por promoción."""
+        if not promo_ids:
+            return {}
+        grupos = (
+            await self._session.execute(
+                select(GrupoModificador)
+                .options(selectinload(GrupoModificador.modificadores))
+                .where(GrupoModificador.promocion_id.in_(promo_ids), GrupoModificador.activo == 1)
+                .order_by(GrupoModificador.id)
+            )
+        ).scalars().all()
+        resultado: dict[int, list[dict[str, Any]]] = {}
+        for g in grupos:
+            mods = [m for m in sorted(g.modificadores, key=lambda m: (m.orden, m.id)) if m.activo]
+            if not mods:
+                continue
+            resultado.setdefault(g.promocion_id, []).append(
+                {
+                    "id": g.id,
+                    "nombre": g.nombre,
+                    "seleccion_multiple": bool(g.seleccion_multiple),
+                    "modificadores": [
+                        {
+                            "id": m.id,
+                            "nombre": m.nombre,
+                            "precio_extra": float(m.precio_extra or 0),
+                            "por_defecto": bool(m.por_defecto),
+                        }
+                        for m in mods
+                    ],
+                }
+            )
+        return resultado
