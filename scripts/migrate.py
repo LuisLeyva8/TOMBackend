@@ -39,6 +39,8 @@ _LONGTEXT_COLUMNS = [
 
 # Columnas que pueden faltar en tablas existentes (ADD COLUMN si no existe).
 _MISSING_COLUMNS = [
+    ("negocio", "slug", "VARCHAR(255) NULL"),
+    ("negocio", "tipo_asignacion_mesas", "VARCHAR(20) NOT NULL DEFAULT 'estatica'"),
     ("productos", "show_in_menu", "TINYINT(1) NOT NULL DEFAULT 0"),
     ("ordenes", "descuento_tipo", "VARCHAR(20) NULL"),
     ("ordenes", "descuento_valor", "DECIMAL(10,2) NULL"),
