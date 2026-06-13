@@ -505,10 +505,10 @@ class OrdenesRepository:
             .execution_options(synchronize_session=False)
         )
         if dinamica:
-            padre_sq = select(Mesa.id).where(Mesa.numero == num, Mesa.mesa_padre_id.is_(None))
+            padre_sq = select(Mesa.id).where(Mesa.numero == num, Mesa.mesa_padre_id.is_(None)).subquery()
             await self._session.execute(
                 update(Mesa)
-                .where(Mesa.mesa_padre_id.in_(padre_sq))
+                .where(Mesa.mesa_padre_id.in_(select(padre_sq.c.id)))
                 .values(estado="libre", mesero_id=None, mesa_padre_id=None)
                 .execution_options(synchronize_session=False)
             )
