@@ -36,3 +36,8 @@ class FusionarMesasRequest(BaseModel):
 
 class SepararMesaRequest(BaseModel):
     mesa_id: int
+
+
+class MesaUpdateRequest(BaseModel):
+    numero: int | None = None
+    capacidad: int | None = None

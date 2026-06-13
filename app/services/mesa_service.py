@@ -96,6 +96,28 @@ class MesaService:
         await self._repo.commit()
         return {"error": False, "message": "Mesa eliminada correctamente."}
 
+    async def actualizar_propiedades(
+        self, mesa_id: int, numero: int | None, capacidad: int | None
+    ) -> dict[str, Any]:
+        mesa = await self._repo.get_mesa(mesa_id)
+        if not mesa:
+            raise _error_negocio("Mesa no encontrada.")
+        valores: dict[str, Any] = {}
+        if numero is not None:
+            if numero < 1:
+                raise _error_validacion("numero", "El número debe ser mayor a 0.")
+            if await self._repo.numero_existe_para_otro(numero, mesa_id):
+                raise _error_validacion("numero", "Ya existe una mesa con ese número.")
+            valores["numero"] = numero
+        if capacidad is not None:
+            if capacidad < 1:
+                raise _error_validacion("capacidad", "La capacidad debe ser mayor a 0.")
+            valores["capacidad"] = capacidad
+        if valores:
+            await self._repo.actualizar_mesa(mesa_id, valores)
+            await self._repo.commit()
+        return {"error": False, "message": "Mesa actualizada."}
+
     async def asignar_mesero(self, mesa_id: int, mesero_id: int | None) -> dict[str, Any]:
         if mesero_id is not None and not await self._repo.usuario_existe(mesero_id):
             raise _error_validacion("mesero_id", "The selected mesero id is invalid.")

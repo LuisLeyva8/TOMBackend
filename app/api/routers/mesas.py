@@ -14,6 +14,7 @@ from app.schemas.mesas import (
     MesaCreateRequest,
     MesaEstadoRequest,
     MesaReasignarRequest,
+    MesaUpdateRequest,
     SepararMesaRequest,
 )
 from app.services.mesa_service import MesaService
@@ -58,6 +59,11 @@ async def asignar(mesa_id: int, body: MesaAsignarRequest, svc: MesaServiceDep) -
 @router.post("/mesas/{mesa_id}/reasignar", dependencies=[AdminOnly])
 async def reasignar(mesa_id: int, body: MesaReasignarRequest, svc: MesaServiceDep) -> dict[str, Any]:
     return await svc.reasignar_mesero(mesa_id, body.mesero_id)
+
+
+@router.patch("/mesas/{mesa_id}", dependencies=[AdminOnly])
+async def actualizar_propiedades(mesa_id: int, body: MesaUpdateRequest, svc: MesaServiceDep) -> dict[str, Any]:
+    return await svc.actualizar_propiedades(mesa_id, body.numero, body.capacidad)
 
 
 @router.delete("/mesas/{mesa_id}", dependencies=[AdminOnly])

@@ -57,6 +57,12 @@ class MesasRepository:
         existe = await self._session.scalar(select(Mesa.id).where(Mesa.numero == numero))
         return existe is not None
 
+    async def numero_existe_para_otro(self, numero: int, exclude_id: int) -> bool:
+        existe = await self._session.scalar(
+            select(Mesa.id).where(Mesa.numero == numero, Mesa.id != exclude_id)
+        )
+        return existe is not None
+
     async def crear_mesa(self, numero: int, capacidad: int) -> int:
         mesa = Mesa(numero=numero, capacidad=capacidad, estado="libre")
         self._session.add(mesa)

@@ -76,8 +76,73 @@ async def create_all() -> None:
         await _fix_longtext_columns(conn)
         await _add_missing_columns(conn)
         await _fix_nullable_columns(conn)
+        await _seed_floor_plan(conn)
     await engine.dispose()
     print("Tables created via create_all.")
+
+
+async def _seed_floor_plan(conn) -> None:
+    """Create default zone and auto-place existing mesas if floor_plan is empty."""
+    from sqlalchemy import text as sa_text
+
+    # Check if any zone exists
+    row = await conn.execute(sa_text("SELECT COUNT(*) FROM restaurant_zones"))
+    zone_count = row.scalar()
+    if zone_count > 0:
+        # Already seeded; still ensure every unplaced mesa gets a floor_plan_object
+        await _place_unplaced_mesas(conn)
+        return
+
+    # Create default zone
+    await conn.execute(sa_text(
+        "INSERT INTO restaurant_zones (nombre, orden, activa) VALUES ('Planta Baja', 0, 1)"
+    ))
+    row = await conn.execute(sa_text("SELECT LAST_INSERT_ID()"))
+    zone_id = row.scalar()
+
+    await _place_unplaced_mesas(conn, default_zone_id=zone_id)
+
+
+async def _place_unplaced_mesas(conn, default_zone_id: int | None = None) -> None:
+    """Create floor_plan_objects for mesas that are not yet on the plan."""
+    from sqlalchemy import text as sa_text
+
+    # Get first zone if not provided
+    if default_zone_id is None:
+        row = await conn.execute(sa_text(
+            "SELECT id FROM restaurant_zones ORDER BY orden, id LIMIT 1"
+        ))
+        r = row.fetchone()
+        if not r:
+            return
+        default_zone_id = r[0]
+
+    # Get mesas without a floor_plan_object
+    rows = await conn.execute(sa_text(
+        "SELECT m.id, m.numero FROM mesas m "
+        "LEFT JOIN floor_plan_objects fp ON fp.mesa_id = m.id "
+        "WHERE fp.id IS NULL ORDER BY m.numero"
+    ))
+    mesas = rows.fetchall()
+
+    # Auto-grid: 160px columns, 160px rows, starting offset 80
+    cols_per_row = 8
+    grid_x, grid_y = 80.0, 80.0
+    spacing = 160.0
+
+    for idx, (mesa_id, _) in enumerate(mesas):
+        col = idx % cols_per_row
+        row_num = idx // cols_per_row
+        px = grid_x + col * spacing
+        py = grid_y + row_num * spacing
+        await conn.execute(sa_text(
+            "INSERT INTO floor_plan_objects "
+            "(zone_id, object_type, shape, pos_x, pos_y, width, height, rotation, z_index, mesa_id) "
+            "VALUES (:z, 'table', 'circle', :px, :py, 80, 80, 0, 1, :mid)"
+        ), {"z": default_zone_id, "px": px, "py": py, "mid": mesa_id})
+
+    if mesas:
+        print(f"  Seeded {len(mesas)} mesa(s) onto floor plan zone {default_zone_id}")
 
 
 async def fix_existing_columns() -> None:
@@ -150,10 +215,19 @@ def main() -> None:
                 print(f"Migration failed with exit code {rc}")
                 sys.exit(rc)
         asyncio.run(fix_existing_columns())
+        asyncio.run(_run_floor_plan_seed())
     else:
         print("No migration files found, using create_all + stamp base...")
         asyncio.run(create_all())
         alembic("stamp", "base")
+
+
+async def _run_floor_plan_seed() -> None:
+    engine = create_async_engine(get_settings().database_url, echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+        await _seed_floor_plan(conn)
+    await engine.dispose()
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 from app.models.auditoria import DescuentoAplicado, MovimientoItemMesa, MovimientoMesa
 from app.models.base import Base
 from app.models.caja import AperturaCaja, CajaSesion, CorteCaja, CorteCajero, Facturacion, MetodoPago
+from app.models.floor_plan import FloorPlanObject, RestaurantZone
 from app.models.inventario import Inventario, Merma, MovimientoInventario
 from app.models.mesas import CustomerRequest, Mesa, Reservacion
 from app.models.modificadores import GrupoModificador, Modificador
@@ -28,6 +29,7 @@ __all__ = [
     "Base",
     "AperturaCaja", "CajaSesion", "CorteCaja", "CorteCajero", "Facturacion", "MetodoPago",
     "DescuentoAplicado", "MovimientoItemMesa", "MovimientoMesa",
+    "FloorPlanObject", "RestaurantZone",
     "Inventario", "Merma", "MovimientoInventario",
     "CustomerRequest", "Mesa", "Reservacion",
     "GrupoModificador", "Modificador",
