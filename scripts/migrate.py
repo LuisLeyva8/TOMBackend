@@ -45,6 +45,10 @@ _MISSING_COLUMNS = [
     ("ordenes", "descuento_tipo", "VARCHAR(20) NULL"),
     ("ordenes", "descuento_valor", "DECIMAL(10,2) NULL"),
     ("ordenes", "descuento_monto", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
+    ("ordenes", "propina_monto", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
+    ("ordenes", "propina_porcentaje", "VARCHAR(20) NULL"),
+    ("ordenes", "pagos_detalle", "JSON NULL"),
+    ("ordenes", "ticket_generado", "TINYINT(1) NOT NULL DEFAULT 0"),
     ("historial_ordenes", "descuento", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
     ("grupos_modificadores", "promocion_id", "BIGINT NULL"),
 ]
