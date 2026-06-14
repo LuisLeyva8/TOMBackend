@@ -1,16 +1,25 @@
-# TOM Backend (Python)
+# TOMBackend — Backend FastAPI
 
-Reimplementación del backend Laravel del POS de restaurante en FastAPI + SQLAlchemy
-2.x + Pydantic v2, con paridad total de contrato API contra la misma base de datos
-MariaDB/MySQL (`pos_restaurante`).
+Backend del sistema POS de restaurante construido con **FastAPI** + **SQLAlchemy 2.x** + **Pydantic v2** sobre base de datos MariaDB/MySQL (`pos_restaurante`).
 
-Documentación completa en `docs/`:
+**Funcionalidades principales:**
+
+- Autenticación JWT HS256 + WebAuthn (passwordless)
+- Gestión de órdenes, mesas y cocina en tiempo real (WebSockets)
+- Inventario, mermas y movimientos de stock
+- Caja registradora, cortes y reportes
+- Editor visual de planta del restaurante (Floor Plan)
+- IA integrada (Google Gemini): recomendaciones de inventario, menú, análisis de mermas y procesamiento de imágenes
+- RBAC: Administrador, Mesero, Cocinero, Cajero
+- Rate limiting, blacklist de tokens, migración MD5 → bcrypt
+
+Documentación técnica en `docs/`:
 
 - `01-architecture.md` — stack, decisiones, estructura de capas
 - `02-dependency-map.md` — dependencias externas y entre módulos
 - `03-migration-plan.md` — estrategia, fases, reglas de paridad, rollback
-- `04-risks-improvements.md` — riesgos, deuda Laravel encontrada y decisiones
-- `05-endpoint-inventory.md` — inventario completo de rutas (fuente de paridad)
+- `04-risks-improvements.md` — riesgos y decisiones de diseño
+- `05-endpoint-inventory.md` — inventario completo de rutas
 - `CONVENTIONS.md` — reglas de código por capa
 
 ## Desarrollo local
@@ -105,6 +114,16 @@ docker exec pos_backend_python alembic upgrade head
 
 ## Autenticación
 
-JWT HS256 compatible con Laravel (mismo secreto `JWT_SECRET`, mismos claims, 8 h).
-Mejoras sobre Laravel sin romper contrato: blacklist de tokens ahora sí se valida
-en cada request y los passwords MD5 legacy se re-hashean a bcrypt al hacer login.
+JWT HS256 (`JWT_SECRET`, claims estándar, 8 h). Blacklist de tokens validada en cada request. Passwords MD5 legacy se re-hashean a bcrypt en el primer login exitoso. WebAuthn disponible como alternativa passwordless.
+
+## WebSockets
+
+Conexión en `ws://localhost:8000/api/ws/{canal}`. Canales activos:
+
+| Canal | Uso |
+|-------|-----|
+| `mesas` | Estado de mesas en tiempo real |
+| `cocina` | Nuevas órdenes para la pantalla KDS |
+| `requests:{id}` | Solicitudes de clientes por mesa |
+
+El frontend consume estos canales vía `WsService` en `src/app/shared/services/`.

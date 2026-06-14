@@ -1,10 +1,10 @@
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import Row, delete, select, update
+from sqlalchemy import Row, delete, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Producto
+from app.models import OrdenItem, Producto
 
 
 class ProductosRepository:
@@ -38,6 +38,11 @@ class ProductosRepository:
         await self._session.execute(
             update(Producto).where(Producto.id == producto_id).values(**valores)
         )
+
+    async def has_orders(self, producto_id: int) -> bool:
+        stmt = select(exists().where(OrdenItem.producto_id == producto_id))
+        result = await self._session.execute(stmt)
+        return result.scalar_one()
 
     async def delete(self, producto_id: int) -> None:
         await self._session.execute(delete(Producto).where(Producto.id == producto_id))

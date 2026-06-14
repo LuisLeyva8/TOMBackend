@@ -3,6 +3,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.serialization import money
+from app.domain.exceptions import BusinessRuleError
 from app.repositories.productos_repository import ProductosRepository
 from app.schemas.productos import ProductoCreateRequest, ProductoUpdateRequest
 
@@ -73,6 +74,11 @@ class ProductosService:
         return {"error": False, "message": "Estado en menú actualizado."}
 
     async def eliminar(self, producto_id: int) -> dict[str, Any]:
+        if await self._repo.has_orders(producto_id):
+            raise BusinessRuleError(
+                "No se puede eliminar el producto porque tiene órdenes registradas.",
+                body={"error": True, "message": "No se puede eliminar el producto porque tiene órdenes registradas."},
+            )
         await self._repo.delete(producto_id)
         await self._repo.commit()
         return {"error": False, "message": "Producto eliminado."}
