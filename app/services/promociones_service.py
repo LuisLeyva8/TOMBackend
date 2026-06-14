@@ -1,45 +1,25 @@
-import os
-import uuid
+import base64
 from datetime import time
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.config import get_settings
 from app.core.timeutils import now_mx
 from app.models import GrupoModificador, Promocion
 
 
-def _storage_url(base_url: str, path: str | None) -> str | None:
-    if not path:
-        return None
-    if path.startswith(("http://", "https://", "data:")):
-        return path
-    return f"{base_url.rstrip('/')}/storage/{path.lstrip('/')}"
-
-
-def _save_upload(data: bytes, subdir: str, ext: str) -> str:
-    settings = get_settings()
-    dest_dir = Path(settings.storage_path) / subdir
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{uuid.uuid4().hex}.{ext}"
-    (dest_dir / filename).write_bytes(data)
-    return f"{subdir}/{filename}"
-
-
-def _delete_file(path: str | None) -> None:
-    if not path:
-        return
-    settings = get_settings()
-    full = Path(settings.storage_path) / path
-    try:
-        full.unlink(missing_ok=True)
-    except OSError:
-        pass
+def _to_base64_data_url(data: bytes, ext: str) -> str:
+    """Convierte bytes de imagen a un Data URL Base64."""
+    b64 = base64.b64encode(data).decode("utf-8")
+    mime = f"image/{ext}"
+    if ext == "jpg":
+        mime = "image/jpeg"
+    elif ext == "svg":
+        mime = "image/svg+xml"
+    return f"data:{mime};base64,{b64}"
 
 
 class PromocionesService:
@@ -47,6 +27,7 @@ class PromocionesService:
         self._session = session
 
     def _serialize(self, p: Promocion, base_url: str) -> dict[str, Any]:
+        # base_url ya no es necesario para imágenes Base64, pero lo mantenemos por compatibilidad de firma
         return {
             "id": p.id,
             "titulo": p.titulo,
@@ -54,8 +35,8 @@ class PromocionesService:
             "precio_especial": str(p.precio_especial) if p.precio_especial else None,
             "imagen": p.imagen,
             "imagen_ai": p.imagen_ai,
-            "imagen_url": _storage_url(base_url, p.imagen),
-            "imagen_ai_url": _storage_url(base_url, p.imagen_ai),
+            "imagen_url": p.imagen,  # Ahora es el Base64 directamente
+            "imagen_ai_url": p.imagen_ai,
             "estado": p.estado,
             "visible_mesero": p.visible_mesero,
             "dias_semana": p.dias_semana,
@@ -89,15 +70,15 @@ class PromocionesService:
         hora_fin: str | None,
     ) -> dict[str, Any]:
         now = now_mx()
-        imagen_path = _save_upload(imagen_bytes, "promociones", imagen_ext) if imagen_bytes else None
-        imagen_ai_path = _save_upload(imagen_ai_bytes, "promociones/ai", imagen_ai_ext) if imagen_ai_bytes else None
+        imagen_b64 = _to_base64_data_url(imagen_bytes, imagen_ext) if imagen_bytes and imagen_ext else None
+        imagen_ai_b64 = _to_base64_data_url(imagen_ai_bytes, imagen_ai_ext) if imagen_ai_bytes and imagen_ai_ext else None
 
         p = Promocion(
             titulo=titulo,
             descripcion=descripcion or "",
             precio_especial=precio_especial,
-            imagen=imagen_path,
-            imagen_ai=imagen_ai_path,
+            imagen=imagen_b64,
+            imagen_ai=imagen_ai_b64,
             estado="borrador",
             visible_mesero=0,
             dias_semana=dias_semana,
@@ -128,7 +109,6 @@ class PromocionesService:
         hora_inicio: str | None,
         hora_fin: str | None,
     ) -> dict[str, Any]:
-        p = await self._session.get(Promocion, promo_id)
         valores: dict[str, Any] = {
             "titulo": titulo,
             "descripcion": descripcion or "",
@@ -140,13 +120,9 @@ class PromocionesService:
             "updated_at": now_mx(),
         }
         if imagen_bytes and imagen_ext:
-            if p:
-                _delete_file(p.imagen)
-            valores["imagen"] = _save_upload(imagen_bytes, "promociones", imagen_ext)
+            valores["imagen"] = _to_base64_data_url(imagen_bytes, imagen_ext)
         if imagen_ai_bytes and imagen_ai_ext:
-            if p:
-                _delete_file(p.imagen_ai)
-            valores["imagen_ai"] = _save_upload(imagen_ai_bytes, "promociones/ai", imagen_ai_ext)
+            valores["imagen_ai"] = _to_base64_data_url(imagen_ai_bytes, imagen_ai_ext)
 
         await self._session.execute(
             update(Promocion).where(Promocion.id == promo_id).values(**valores)
@@ -175,8 +151,6 @@ class PromocionesService:
     async def eliminar(self, promo_id: int) -> dict[str, Any]:
         p = await self._session.get(Promocion, promo_id)
         if p:
-            _delete_file(p.imagen)
-            _delete_file(p.imagen_ai)
             await self._session.delete(p)
             await self._session.commit()
         return {"error": False, "message": "Promoción eliminada."}

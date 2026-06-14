@@ -15,14 +15,6 @@ SessionDep = Annotated[AsyncSession, Depends(get_db)]
 _DIAS_NOMBRES = {0: "Dom", 1: "Lun", 2: "Mar", 3: "Mié", 4: "Jue", 5: "Vie", 6: "Sáb"}
 
 
-def _storage_url(base: str, path: str | None) -> str | None:
-    if not path:
-        return None
-    if path.startswith(("http://", "https://", "data:")):
-        return path
-    return f"{base}/storage/{path.lstrip('/')}"
-
-
 @router.get("/menu/{slug}")
 async def get_menu(
     slug: str,
@@ -35,21 +27,12 @@ async def get_menu(
     if not negocio:
         return {"error": True, "message": "Configuración de negocio no encontrada."}
 
-    base = str(request.base_url).rstrip("/")
-
     stmt = (
         select(Producto)
         .where(Producto.habilitado == 1, Producto.show_in_menu.is_(True))
         .order_by(Producto.categoria, Producto.nombre)
     )
     rows = await session.scalars(stmt)
-
-    def _img(path: str | None) -> str | None:
-        if not path:
-            return None
-        if path.startswith(("data:", "http://", "https://")):
-            return path
-        return f"{base}/{path.lstrip('/')}"
 
     categorias: dict[str, list[dict[str, Any]]] = {}
     for p in rows.all():
@@ -59,7 +42,7 @@ async def get_menu(
                 "name": p.nombre,
                 "description": p.descripcion or "",
                 "price": float(p.precio),
-                "image": _img(p.imagen),
+                "image": p.imagen,  # Ya es Base64
             }
         )
 
@@ -84,7 +67,7 @@ async def get_menu(
                 "titulo": p.titulo,
                 "descripcion": p.descripcion or "",
                 "precio_especial": float(p.precio_especial) if p.precio_especial else None,
-                "imagen_url": _storage_url(base, p.imagen_ai or p.imagen),
+                "imagen_url": p.imagen_ai or p.imagen,  # Ya es Base64
                 "dias_semana": dias,
                 "todo_el_dia": bool(p.todo_el_dia),
                 "hora_inicio": hora_inicio,
@@ -96,7 +79,7 @@ async def get_menu(
         "error": False,
         "restaurant": {
             "name": negocio.nombre,
-            "logo": _img(negocio.logo),
+            "logo": negocio.logo,  # Ya es Base64
             "address": negocio.direccion,
             "phone": negocio.telefono,
             "schedule": negocio.horario,

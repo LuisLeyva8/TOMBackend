@@ -33,6 +33,8 @@ def alembic(*args: str) -> tuple[int, str]:
 _LONGTEXT_COLUMNS = [
     ("negocio",         "logo",        "LONGTEXT"),
     ("productos",       "imagen",      "LONGTEXT"),
+    ("promociones",     "imagen",      "LONGTEXT"),
+    ("promociones",     "imagen_ai",   "LONGTEXT"),
     ("chef_suggestions","imagen",      "LONGTEXT"),
     ("usuarios",        "foto_perfil", "LONGTEXT"),
     ("usuarios",        "foto",        "LONGTEXT"),

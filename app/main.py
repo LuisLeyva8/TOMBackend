@@ -41,10 +41,6 @@ def create_app() -> FastAPI:
     for router in ALL_ROUTERS:
         app.include_router(router, prefix="/api")
 
-    storage = Path(settings.storage_path)
-    if storage.is_dir():
-        app.mount("/storage", StaticFiles(directory=storage), name="storage")
-
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok", "service": "TOM Backend", "version": "2.0.0"}
