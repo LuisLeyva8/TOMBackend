@@ -43,7 +43,13 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(...)) -> None:
     await manager.connect(ws, channels)
     try:
         while True:
-            await ws.receive_text()
+            try:
+                await asyncio.wait_for(ws.receive_text(), timeout=30.0)
+            except asyncio.TimeoutError:
+                try:
+                    await ws.send_text('{"type":"ping"}')
+                except Exception:
+                    break
     except (WebSocketDisconnect, Exception):
         pass
     finally:
