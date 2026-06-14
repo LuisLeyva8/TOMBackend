@@ -97,7 +97,7 @@ class CocinaRepository:
                 OrdenItem.orden_id == orden_id,
                 OrdenItem.estado.notin_(["entregado", "cancelada", "listo"]),
             )
-            .values(estado="listo")
+            .values(estado="listo", fecha_preparado=now_mx())
             .execution_options(synchronize_session=False)
         )
 
@@ -193,10 +193,13 @@ class CocinaRepository:
         )
 
     async def set_estado_items(self, item_ids: list[int], estado: str) -> None:
+        vals: dict = {"estado": estado}
+        if estado == "listo":
+            vals["fecha_preparado"] = now_mx()
         await self._session.execute(
             update(OrdenItem)
             .where(OrdenItem.id.in_(item_ids))
-            .values(estado=estado)
+            .values(**vals)
             .execution_options(synchronize_session=False)
         )
 

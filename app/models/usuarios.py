@@ -83,6 +83,19 @@ class JwtBlacklist(Base):
     updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=utcnow_naive, onupdate=utcnow_naive)
 
 
+class SesionEmpleado(Base):
+    __tablename__ = "sesiones_empleado"
+
+    id: Mapped[intpk]
+    usuario_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("usuarios.id", ondelete="CASCADE"))
+    inicio: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive)
+    fin: Mapped[datetime | None] = mapped_column(DateTime)
+    estado: Mapped[str] = mapped_column(String(20), default="abierta")  # abierta | cerrada
+    ultimo_latido: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive)
+
+    usuario: Mapped[Usuario] = relationship(lazy="joined")
+
+
 class BiometricCredential(Base):
     __tablename__ = "biometric_credentials"
 

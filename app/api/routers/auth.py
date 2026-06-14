@@ -33,6 +33,11 @@ async def logout(request: Request, auth: AuthServiceDep) -> dict[str, Any]:
     return await auth.logout(request.headers.get("Authorization", ""))
 
 
+@router.post("/heartbeat")
+async def heartbeat(user: CurrentUser, auth: AuthServiceDep) -> dict[str, Any]:
+    return await auth.heartbeat(user.id)
+
+
 @router.post("/refresh-token")
 async def refresh_token(user: CurrentUser, auth: AuthServiceDep) -> dict[str, Any]:
     return auth.refresh(user)

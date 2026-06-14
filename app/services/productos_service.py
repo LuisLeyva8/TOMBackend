@@ -28,9 +28,11 @@ class ProductosService:
             for row in rows
         ]
         categorias: list[str] = []
+        categorias_lower: set[str] = set()
         for row in rows:
-            if row.categoria and row.categoria not in categorias:
+            if row.categoria and row.categoria.lower() not in categorias_lower:
                 categorias.append(row.categoria)
+                categorias_lower.add(row.categoria.lower())
         return {"error": False, "productos": productos, "categorias": categorias}
 
     async def crear(self, body: ProductoCreateRequest) -> dict[str, Any]:

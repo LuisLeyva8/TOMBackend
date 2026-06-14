@@ -90,12 +90,13 @@ class DashboardService:
 
         meseros_list = await self._repo.meseros()
         conteos_hoy = await self._repo.conteo_ordenes_por_mesero(inicio, fin_excl)
+        trabajando_ids = await self._repo.sesiones_activas_ids()
         meseros_out = [
             {
                 "id": m.id,
                 "usuario": m.usuario,
                 "total_ordenes": conteos_hoy.get(m.id, 0),
-                "estado": "activo" if conteos_hoy.get(m.id, 0) > 0 else "inactivo",
+                "trabajando": m.id in trabajando_ids,
             }
             for m in meseros_list
         ]

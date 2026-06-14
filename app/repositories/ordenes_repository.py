@@ -353,6 +353,8 @@ class OrdenesRepository:
         vals: dict[str, Any] = {"estado": estado}
         if motivo is not None:
             vals["motivo_rechazo"] = motivo
+        if estado == "entregado":
+            vals["fecha_entregado"] = now_mx()
         await self._session.execute(
             update(OrdenItem).where(OrdenItem.id == item_id).values(**vals)
             .execution_options(synchronize_session=False)
@@ -362,7 +364,7 @@ class OrdenesRepository:
         await self._session.execute(
             update(OrdenItem)
             .where(OrdenItem.orden_id == orden_id, OrdenItem.estado == "listo")
-            .values(estado="entregado")
+            .values(estado="entregado", fecha_entregado=now_mx())
             .execution_options(synchronize_session=False)
         )
 

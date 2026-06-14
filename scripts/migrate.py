@@ -64,6 +64,8 @@ _MISSING_COLUMNS = [
     ("orden_items", "motivo_rechazo", "VARCHAR(255) NULL"),
     ("historial_ordenes", "descuento", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
     ("grupos_modificadores", "promocion_id", "BIGINT NULL"),
+    ("orden_items", "fecha_preparado", "DATETIME NULL"),
+    ("orden_items", "fecha_entregado", "DATETIME NULL"),
 ]
 
 # Columnas que deben aceptar NULL en tablas existentes (MODIFY si son NOT NULL).

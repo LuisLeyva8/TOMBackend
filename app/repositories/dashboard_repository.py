@@ -1,10 +1,11 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import Row, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.timeutils import now_mx
 from app.models import (
     Facturacion,
     HistorialOrdenesEliminadas,
@@ -14,6 +15,7 @@ from app.models import (
     Producto,
     Usuario,
 )
+from app.models.usuarios import SesionEmpleado
 
 
 class DashboardRepository:
@@ -58,6 +60,16 @@ class DashboardRepository:
     async def meseros(self) -> list[Row[Any]]:
         stmt = select(Usuario.id, Usuario.usuario).where(Usuario.categoria_id == 2)
         return list((await self._session.execute(stmt)).all())
+
+    async def sesiones_activas_ids(self) -> set[int]:
+        """Returns user IDs with an open session and heartbeat within the last 10 minutes."""
+        umbral = now_mx() - timedelta(minutes=10)
+        stmt = select(SesionEmpleado.usuario_id).where(
+            SesionEmpleado.estado == "abierta",
+            SesionEmpleado.ultimo_latido >= umbral,
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return {row[0] for row in rows}
 
     async def conteo_ordenes_por_mesero(self, inicio: datetime, fin_excl: datetime) -> dict[int, int]:
         stmt = (

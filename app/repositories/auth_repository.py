@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.timeutils import now_mx
 from app.models import JwtBlacklist, LoginLog, Usuario
+from app.models.usuarios import SesionEmpleado
 
 
 class AuthRepository:
@@ -32,6 +33,34 @@ class AuthRepository:
             self._session.add(
                 JwtBlacklist(token=token_hash, expires_at=expires_at, created_at=now_mx())
             )
+
+    async def abrir_sesion(self, usuario_id: int) -> None:
+        # Close any existing open session first
+        await self._session.execute(
+            update(SesionEmpleado)
+            .where(SesionEmpleado.usuario_id == usuario_id, SesionEmpleado.estado == "abierta")
+            .values(estado="cerrada", fin=now_mx())
+            .execution_options(synchronize_session=False)
+        )
+        self._session.add(
+            SesionEmpleado(usuario_id=usuario_id, inicio=now_mx(), ultimo_latido=now_mx())
+        )
+
+    async def cerrar_sesion_activa(self, usuario_id: int) -> None:
+        await self._session.execute(
+            update(SesionEmpleado)
+            .where(SesionEmpleado.usuario_id == usuario_id, SesionEmpleado.estado == "abierta")
+            .values(estado="cerrada", fin=now_mx())
+            .execution_options(synchronize_session=False)
+        )
+
+    async def actualizar_latido(self, usuario_id: int) -> None:
+        await self._session.execute(
+            update(SesionEmpleado)
+            .where(SesionEmpleado.usuario_id == usuario_id, SesionEmpleado.estado == "abierta")
+            .values(ultimo_latido=now_mx())
+            .execution_options(synchronize_session=False)
+        )
 
     async def commit(self) -> None:
         await self._session.commit()

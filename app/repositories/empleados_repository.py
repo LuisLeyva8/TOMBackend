@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import Row, case, desc, distinct, func, literal_column, select, union, update
@@ -6,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.timeutils import now_mx
 from app.models import BiometricCredential, Categoria, LogActividad, LoginLog, Usuario
+from app.models.usuarios import SesionEmpleado
 
 
 class EmpleadosRepository:
@@ -45,6 +47,15 @@ class EmpleadosRepository:
             for row in result.all()
             if row.usuario_id is not None
         }
+
+    async def sesiones_activas_ids(self) -> set[int]:
+        umbral = now_mx() - timedelta(minutes=10)
+        stmt = select(SesionEmpleado.usuario_id).where(
+            SesionEmpleado.estado == "abierta",
+            SesionEmpleado.ultimo_latido >= umbral,
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return {row[0] for row in rows}
 
     async def usuarios_con_huella(self) -> set[int]:
         result = await self._session.scalars(select(distinct(BiometricCredential.usuario_id)))

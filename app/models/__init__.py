@@ -22,6 +22,7 @@ from app.models.usuarios import (
     JwtBlacklist,
     LogActividad,
     LoginLog,
+    SesionEmpleado,
     Usuario,
 )
 
@@ -37,5 +38,5 @@ __all__ = [
     "CancelacionItem", "DetalleOrden", "HistorialOrden", "HistorialOrdenesEliminadas", "Orden", "OrdenItem",
     "OrdenItemModificador",
     "ChefSuggestion", "Producto", "Promocion", "RecetaItem",
-    "BiometricCredential", "Categoria", "JwtBlacklist", "LogActividad", "LoginLog", "Usuario",
+    "BiometricCredential", "Categoria", "JwtBlacklist", "LogActividad", "LoginLog", "SesionEmpleado", "Usuario",
 ]

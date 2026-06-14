@@ -34,6 +34,7 @@ class EmpleadosService:
         rows = await self._repo.list_activos()
         stats = await self._repo.login_stats()
         con_huella = await self._repo.usuarios_con_huella()
+        trabajando_ids = await self._repo.sesiones_activas_ids()
 
         empleados = []
         for row in rows:
@@ -53,6 +54,7 @@ class EmpleadosService:
                     "total_logins": total_logins,
                     "intentos_fallidos": intentos_fallidos,
                     "has_biometric": row.id in con_huella,
+                    "trabajando": row.id in trabajando_ids,
                 }
             )
 

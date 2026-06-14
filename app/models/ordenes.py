@@ -54,6 +54,8 @@ class OrdenItem(Base):
     notas: Mapped[str | None] = mapped_column(String(255))
     estado: Mapped[str] = mapped_column(String(50), default="pendiente")
     motivo_rechazo: Mapped[str | None] = mapped_column(String(255))
+    fecha_preparado: Mapped[datetime | None] = mapped_column(DateTime)
+    fecha_entregado: Mapped[datetime | None] = mapped_column(DateTime)
 
     orden: Mapped[Orden] = relationship(back_populates="items")
     producto: Mapped[Producto | None] = relationship(lazy="joined")

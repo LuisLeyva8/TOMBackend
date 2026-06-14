@@ -47,6 +47,7 @@ class AuthService:
 
         token = create_jwt(user.id, user.usuario, user.categoria_id or 2)
         await self._repo.log_login(user.id, ip, user_agent, "success")
+        await self._repo.abrir_sesion(user.id)
         await self._repo.commit()
 
         return {
@@ -79,8 +80,16 @@ class AuthService:
                         base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))
                     )
                     expires_at = datetime.fromtimestamp(payload.get("exp", 0))
+                    uid = payload.get("user_id")
                     await self._repo.blacklist_token(token_blacklist_hash(token), expires_at)
+                    if uid:
+                        await self._repo.cerrar_sesion_activa(int(uid))
                     await self._repo.commit()
                 except Exception:
                     pass
         return {"success": True, "message": "Sesión cerrada correctamente"}
+
+    async def heartbeat(self, user_id: int) -> dict[str, Any]:
+        await self._repo.actualizar_latido(user_id)
+        await self._repo.commit()
+        return {"ok": True}
