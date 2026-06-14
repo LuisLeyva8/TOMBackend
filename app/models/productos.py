@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Integer, Numeric, String, Text, Time
 
-_LONGTEXT = Text(length=4294967295)
+_LONGTEXT = Text()
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, intpk, utcnow_naive

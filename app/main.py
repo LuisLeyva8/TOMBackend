@@ -1,10 +1,10 @@
 import importlib
 import pkgutil
-from pathlib import Path
+
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+
 
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
@@ -35,10 +35,12 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(app)
 
-    _load_routers()
-    from app.api.routers import ALL_ROUTERS
+    # Load routers if they haven't been loaded yet
+    import app.api.routers as routers_module
+    if not routers_module.ALL_ROUTERS:
+        _load_routers()
 
-    for router in ALL_ROUTERS:
+    for router in routers_module.ALL_ROUTERS:
         app.include_router(router, prefix="/api")
 
     @app.get("/health")
