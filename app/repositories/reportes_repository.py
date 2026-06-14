@@ -26,7 +26,7 @@ class ReportesRepository:
         self._session = session
 
     async def ordenes_venta(self, inicio: datetime, fin_excl: datetime) -> list[Row[Any]]:
-        stmt = select(Orden.fecha, Orden.total).where(
+        stmt = select(Orden.fecha, Orden.total, Orden.metodo_pago, Orden.pagos_detalle).where(
             Orden.fecha >= inicio, Orden.fecha < fin_excl, Orden.estado.in_(ESTADOS_VENTA)
         )
         return list((await self._session.execute(stmt)).all())
@@ -146,19 +146,20 @@ class ReportesRepository:
         )
         return list((await self._session.execute(stmt)).all())
 
-    async def cortesias_por_mesero(self, inicio: datetime, fin_excl: datetime) -> list[Row[Any]]:
-        cantidad = func.count(OrdenItem.id)
+    async def cortesias_detalle(self, inicio: datetime, fin_excl: datetime) -> list[Row[Any]]:
+        """Individual courtesy items (price=0 or notes containing 'cortesia')."""
         stmt = (
             select(
+                func.coalesce(Producto.nombre, OrdenItem.nombre_libre, "Desconocido").label("producto"),
+                OrdenItem.cantidad,
                 Usuario.usuario.label("mesero"),
-                cantidad.label("cantidad"),
-                func.sum(
-                    OrdenItem.cantidad * func.coalesce(OrdenItem.precio_unitario, 0)
-                ).label("total"),
+                OrdenItem.notas,
+                Orden.fecha,
             )
             .select_from(OrdenItem)
             .join(Orden, Orden.id == OrdenItem.orden_id)
             .join(Usuario, Usuario.id == Orden.mesero_id)
+            .outerjoin(Producto, Producto.id == OrdenItem.producto_id)
             .where(
                 Orden.fecha >= inicio,
                 Orden.fecha < fin_excl,
@@ -168,8 +169,7 @@ class ReportesRepository:
                     OrdenItem.notas.ilike("%cortesía%"),
                 ),
             )
-            .group_by(Usuario.id, Usuario.usuario)
-            .order_by(cantidad.desc())
+            .order_by(Orden.fecha.desc())
         )
         return list((await self._session.execute(stmt)).all())
 
@@ -191,8 +191,6 @@ class ReportesRepository:
         return list((await self._session.execute(stmt)).all())
 
     async def ventas_producto_bc(self, inicio: datetime, fin_excl: datetime) -> list[Row[Any]]:
-        # Replica el filtro original de Laravel: usa 'entregada' (estado inexistente
-        # en ordenes, que manejan 'entregado'), por lo que solo cuenta 'completada'.
         stmt = (
             select(
                 Producto.id,
@@ -206,7 +204,8 @@ class ReportesRepository:
             .where(
                 Orden.fecha >= inicio,
                 Orden.fecha < fin_excl,
-                Orden.estado.in_(["entregada", "completada"]),
+                Orden.estado.in_(ESTADOS_VENTA),
+                OrdenItem.estado.not_in(["cancelado", "cancelada"]),
             )
             .group_by(Producto.id, Producto.nombre, Producto.precio)
         )
@@ -236,7 +235,7 @@ class ReportesRepository:
 
     async def ordenes_mapa_calor(self, inicio: datetime, fin_excl: datetime) -> list[Row[Any]]:
         stmt = select(Orden.fecha, Orden.total).where(
-            Orden.fecha >= inicio, Orden.fecha < fin_excl
+            Orden.fecha >= inicio, Orden.fecha < fin_excl, Orden.estado.in_(ESTADOS_VENTA)
         )
         return list((await self._session.execute(stmt)).all())
 
@@ -259,6 +258,7 @@ class ReportesRepository:
                     Orden.mesa.ilike("%personal%"),
                     Orden.mesa.ilike("%staff%"),
                     Orden.comentarios.ilike("%consumo interno%"),
+                    Orden.comentarios.ilike("%consumo%"),
                 ),
             )
         )

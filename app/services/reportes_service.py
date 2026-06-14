@@ -4,13 +4,13 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.serialization import fmt_date, fmt_datetime
+from app.core.serialization import fmt_datetime
 from app.core.timeutils import today_mx
 from app.domain.exceptions import NotFoundError
 from app.repositories.reportes_repository import ReportesRepository
 
 
-def _parse_rango(inicio_str: str | None, fin_str: str | None) -> tuple[datetime, datetime]:
+def _parse_rango(inicio_str: str | None, fin_str: str | None) -> tuple[datetime, datetime, str, str]:
     hoy = today_mx()
     try:
         inicio_d = date.fromisoformat(inicio_str) if inicio_str else hoy
@@ -20,10 +20,9 @@ def _parse_rango(inicio_str: str | None, fin_str: str | None) -> tuple[datetime,
         fin_d = date.fromisoformat(fin_str) if fin_str else hoy
     except ValueError:
         fin_d = hoy
-    return (
-        datetime.combine(inicio_d, datetime.min.time()),
-        datetime.combine(fin_d, datetime.max.time().replace(microsecond=0)) + timedelta(seconds=1),
-    )
+    inicio_dt = datetime.combine(inicio_d, datetime.min.time())
+    fin_dt = datetime.combine(fin_d, datetime.max.time().replace(microsecond=0)) + timedelta(seconds=1)
+    return inicio_dt, fin_dt, str(inicio_d), str(fin_d)
 
 
 class ReportesService:
@@ -31,273 +30,496 @@ class ReportesService:
         self._repo = ReportesRepository(session)
 
     async def generar(self, tipo: str, inicio_str: str | None, fin_str: str | None) -> dict[str, Any]:
-        inicio, fin = _parse_rango(inicio_str, fin_str)
+        inicio, fin, desde, hasta = _parse_rango(inicio_str, fin_str)
 
         if tipo == "ventas":
-            return await self._ventas(inicio, fin)
+            return await self._ventas(inicio, fin, desde, hasta)
         if tipo == "productos":
-            return await self._productos(inicio, fin)
+            return await self._productos(inicio, fin, desde, hasta)
         if tipo == "meseros":
-            return await self._meseros(inicio, fin)
+            return await self._meseros(inicio, fin, desde, hasta)
         if tipo == "mesas":
-            return await self._mesas(inicio, fin)
+            return await self._mesas(inicio, fin, desde, hasta)
         if tipo == "mermas":
-            return await self._mermas(inicio, fin)
+            return await self._mermas(inicio, fin, desde, hasta)
         if tipo == "cogs":
-            return await self._cogs(inicio, fin)
+            return await self._cogs(inicio, fin, desde, hasta)
         if tipo == "stock_critico":
-            return await self._stock_critico()
+            return await self._stock_critico(desde, hasta)
         if tipo == "cancelaciones":
-            return await self._cancelaciones(inicio, fin)
+            return await self._cancelaciones(inicio, fin, desde, hasta)
         if tipo == "arqueo_caja":
-            return await self._arqueo_caja(inicio, fin)
+            return await self._arqueo_caja(inicio, fin, desde, hasta)
         if tipo == "matriz_bc":
-            return await self._matriz_bc(inicio, fin)
+            return await self._matriz_bc(inicio, fin, desde, hasta)
         if tipo == "ticket_promedio":
-            return await self._ticket_promedio(inicio, fin)
+            return await self._ticket_promedio(inicio, fin, desde, hasta)
         if tipo == "mapa_calor":
-            return await self._mapa_calor(inicio, fin)
+            return await self._mapa_calor(inicio, fin, desde, hasta)
         if tipo == "consumo_interno":
-            return await self._consumo_interno(inicio, fin)
+            return await self._consumo_interno(inicio, fin, desde, hasta)
         if tipo == "todos":
-            return await self._todos(inicio, fin)
-        return {"error": True, "message": f"Tipo de reporte '{tipo}' no reconocido"}
+            return await self._todos(inicio, fin, desde, hasta)
+        return {"success": False, "error": True, "message": f"Tipo de reporte '{tipo}' no reconocido"}
 
-    async def _ventas(self, inicio: datetime, fin: datetime) -> dict[str, Any]:
+    async def _ventas(self, inicio: datetime, fin: datetime, desde: str, hasta: str) -> dict[str, Any]:
         rows = await self._repo.ordenes_venta(inicio, fin)
-        por_dia: dict[str, float] = {}
-        total = Decimal("0")
-        for r in rows:
-            dia = str(r.fecha.date()) if r.fecha else "?"
-            por_dia[dia] = por_dia.get(dia, 0.0) + float(r.total)
-            total += Decimal(str(r.total))
-        ventas = [{"fecha": d, "total": v, "num_ordenes": 0} for d, v in sorted(por_dia.items())]
-        conteos: dict[str, int] = {}
-        for r in rows:
-            dia = str(r.fecha.date()) if r.fecha else "?"
-            conteos[dia] = conteos.get(dia, 0) + 1
-        for v in ventas:
-            v["num_ordenes"] = conteos.get(v["fecha"], 0)
-        return {"error": False, "tipo": "ventas", "datos": ventas, "total": float(total)}
 
-    async def _productos(self, inicio: datetime, fin: datetime) -> dict[str, Any]:
+        por_dia: dict[str, dict[str, Any]] = {}
+        por_hora: dict[int, dict[str, Any]] = {h: {"hora": h, "ordenes": 0, "ventas": 0.0} for h in range(24)}
+        por_metodo: dict[str, float] = {}
+        total = Decimal("0")
+
+        for r in rows:
+            dia = str(r.fecha.date()) if r.fecha else "?"
+            if dia not in por_dia:
+                por_dia[dia] = {"fecha": dia, "num_ordenes": 0, "total": 0.0}
+            por_dia[dia]["num_ordenes"] += 1
+            por_dia[dia]["total"] = round(por_dia[dia]["total"] + float(r.total), 2)
+            total += Decimal(str(r.total))
+
+            if r.fecha:
+                h = r.fecha.hour
+                por_hora[h]["ordenes"] += 1
+                por_hora[h]["ventas"] = round(por_hora[h]["ventas"] + float(r.total), 2)
+
+            metodo = r.metodo_pago or "Sin especificar"
+            por_metodo[metodo] = round(por_metodo.get(metodo, 0.0) + float(r.total), 2)
+
+        ventas_por_dia = [v for _, v in sorted(por_dia.items())]
+        num_ordenes = len(rows)
+
+        return {
+            "success": True,
+            "error": False,
+            "tipo": "ventas",
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
+            "total_ventas": float(total),
+            "total_ordenes": num_ordenes,
+            "ventas_por_dia": ventas_por_dia,
+            "por_hora": list(por_hora.values()),
+            "por_metodo_pago": [{"metodo": k, "total": v} for k, v in sorted(por_metodo.items(), key=lambda x: -x[1])],
+        }
+
+    async def _productos(self, inicio: datetime, fin: datetime, desde: str, hasta: str) -> dict[str, Any]:
         rows = await self._repo.productos_top(inicio, fin)
-        datos = [
+        total_cantidad = sum(int(r.cantidad) for r in rows)
+        productos_top = [
             {
                 "id": r.id,
                 "nombre": r.nombre,
                 "cantidad": int(r.cantidad),
                 "precio": float(r.precio),
                 "total": float(r.total),
+                "participacion_pct": round((int(r.cantidad) / total_cantidad * 100) if total_cantidad > 0 else 0, 1),
             }
             for r in rows
         ]
-        return {"error": False, "tipo": "productos", "datos": datos}
+        return {
+            "success": True,
+            "error": False,
+            "tipo": "productos",
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
+            "total_ventas": sum(p["total"] for p in productos_top),
+            "total_ordenes": total_cantidad,
+            "productos_top": productos_top,
+        }
 
-    async def _meseros(self, inicio: datetime, fin: datetime) -> dict[str, Any]:
+    async def _meseros(self, inicio: datetime, fin: datetime, desde: str, hasta: str) -> dict[str, Any]:
         rows = await self._repo.ventas_por_mesero(inicio, fin)
-        datos = [
+        ventas_por_mesero = [
             {
                 "mesero_id": r.mesero_id,
                 "mesero": r.mesero,
                 "num_ordenes": int(r.num_ordenes),
                 "total": float(r.total),
+                "ticket_promedio": round(float(r.total) / int(r.num_ordenes), 2) if int(r.num_ordenes) > 0 else 0.0,
             }
             for r in rows
         ]
-        return {"error": False, "tipo": "meseros", "datos": datos}
+        total_ventas = sum(m["total"] for m in ventas_por_mesero)
+        total_ordenes = sum(m["num_ordenes"] for m in ventas_por_mesero)
+        return {
+            "success": True,
+            "error": False,
+            "tipo": "meseros",
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
+            "total_ventas": total_ventas,
+            "total_ordenes": total_ordenes,
+            "ventas_por_mesero": ventas_por_mesero,
+        }
 
-    async def _mesas(self, inicio: datetime, fin: datetime) -> dict[str, Any]:
+    async def _mesas(self, inicio: datetime, fin: datetime, desde: str, hasta: str) -> dict[str, Any]:
         rows = await self._repo.ordenes_mesas(inicio, fin)
         por_mesa: dict[str, dict[str, Any]] = {}
         for r in rows:
-            mesa = r.mesa
+            mesa = r.mesa or "Sin mesa"
             if mesa not in por_mesa:
                 por_mesa[mesa] = {"mesa": mesa, "num_ordenes": 0, "total": 0.0, "tiempo_total_min": 0}
             por_mesa[mesa]["num_ordenes"] += 1
-            por_mesa[mesa]["total"] += float(r.total)
+            por_mesa[mesa]["total"] = round(por_mesa[mesa]["total"] + float(r.total), 2)
             if r.fecha and r.fecha_completado:
                 minutos = int((r.fecha_completado - r.fecha).total_seconds() // 60)
-                por_mesa[mesa]["tiempo_total_min"] += minutos
-        datos = []
+                if minutos >= 0:
+                    por_mesa[mesa]["tiempo_total_min"] += minutos
+
+        mesas_utilizacion = []
         for d in por_mesa.values():
             n = d["num_ordenes"]
-            d["tiempo_promedio_min"] = round(d["tiempo_total_min"] / n) if n else 0
-            datos.append(d)
-        return {"error": False, "tipo": "mesas", "datos": datos}
+            d["tiempo_promedio"] = round(d["tiempo_total_min"] / n) if n else 0
+            del d["tiempo_total_min"]
+            mesas_utilizacion.append(d)
 
-    async def _mermas(self, inicio: datetime, fin: datetime) -> dict[str, Any]:
+        mesas_utilizacion.sort(key=lambda x: -x["num_ordenes"])
+        total_ventas = sum(m["total"] for m in mesas_utilizacion)
+        total_ordenes = sum(m["num_ordenes"] for m in mesas_utilizacion)
+        return {
+            "success": True,
+            "error": False,
+            "tipo": "mesas",
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
+            "total_ventas": total_ventas,
+            "total_ordenes": total_ordenes,
+            "mesas_utilizacion": mesas_utilizacion,
+        }
+
+    async def _mermas(self, inicio: datetime, fin: datetime, desde: str, hasta: str) -> dict[str, Any]:
         rows = await self._repo.mermas(inicio, fin)
-        datos = [
+        mermas_data = [
             {
                 "id": r.id,
                 "item_nombre": r.item_nombre,
-                "cantidad": int(r.cantidad),
+                "cantidad": float(r.cantidad),
                 "motivo": r.motivo,
                 "costo_perdido": float(r.costo_perdido) if r.costo_perdido else 0.0,
-                "fecha_registro": fmt_datetime(r.fecha_registro),
+                "fecha": str(r.fecha_registro.date()) if r.fecha_registro else "",
             }
             for r in rows
         ]
-        total_costo = sum(d["costo_perdido"] for d in datos)
-        return {"error": False, "tipo": "mermas", "datos": datos, "total_costo": total_costo}
+        total_perdido_mermas = round(sum(d["costo_perdido"] for d in mermas_data), 2)
+        return {
+            "success": True,
+            "error": False,
+            "tipo": "mermas",
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
+            "total_ventas": 0,
+            "total_ordenes": len(mermas_data),
+            "mermas_data": mermas_data,
+            "total_perdido_mermas": total_perdido_mermas,
+        }
 
-    async def _cogs(self, inicio: datetime, fin: datetime) -> dict[str, Any]:
+    async def _cogs(self, inicio: datetime, fin: datetime, desde: str, hasta: str) -> dict[str, Any]:
         costos = await self._repo.costos_receta()
         rows = await self._repo.productos_top(inicio, fin)
         valor_inventario = float(await self._repo.inventario_valor_total())
         compras = float(await self._repo.movimientos_valor("entrada", inicio, fin))
-        mermas = float(await self._repo.movimientos_valor("merma", inicio, fin))
-        cogs_total = compras - mermas
+        mermas_costo = float(await self._repo.movimientos_valor("merma", inicio, fin))
+
         por_producto = []
+        ventas_total = 0.0
+        costo_ventas = 0.0
         for r in rows:
             costo_unit = float(costos.get(r.id, Decimal("0")))
-            por_producto.append(
-                {
-                    "nombre": r.nombre,
-                    "cantidad_vendida": int(r.cantidad),
-                    "precio_venta": float(r.precio),
-                    "costo_unitario": costo_unit,
-                    "cogs": costo_unit * int(r.cantidad),
-                    "margen": float(r.precio) - costo_unit,
-                }
-            )
+            ingreso = float(r.precio) * int(r.cantidad)
+            cogs_item = costo_unit * int(r.cantidad)
+            margen_item = ingreso - cogs_item
+            ventas_total += ingreso
+            costo_ventas += cogs_item
+            por_producto.append({
+                "nombre": r.nombre,
+                "cantidad_vendida": int(r.cantidad),
+                "precio_venta": float(r.precio),
+                "costo_unitario": costo_unit,
+                "cogs": round(cogs_item, 2),
+                "margen": round(margen_item, 2),
+                "margen_pct": round((margen_item / ingreso * 100) if ingreso > 0 else 0, 1),
+            })
+
+        margen_bruto = ventas_total - costo_ventas
+        margen_pct = round((margen_bruto / ventas_total * 100) if ventas_total > 0 else 0, 2)
+
+        # Approximate inventory waterfall: ending = current snapshot
+        inventario_final = valor_inventario
+        inventario_inicial = max(0.0, inventario_final + costo_ventas - compras + mermas_costo)
+
         return {
+            "success": True,
             "error": False,
             "tipo": "cogs",
-            "cogs_total": cogs_total,
-            "valor_inventario": valor_inventario,
-            "compras": compras,
-            "mermas": mermas,
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
+            "total_ventas": round(ventas_total, 2),
+            "total_ordenes": len(rows),
+            "cogs": {
+                "inventario_inicial": round(inventario_inicial, 2),
+                "compras": round(compras, 2),
+                "inventario_final": round(inventario_final, 2),
+                "costo_ventas": round(costo_ventas, 2),
+            },
+            "ventas_total": round(ventas_total, 2),
+            "costo_total": round(costo_ventas, 2),
+            "margen_bruto": round(margen_bruto, 2),
+            "margen_pct": margen_pct,
             "por_producto": por_producto,
         }
 
-    async def _stock_critico(self) -> dict[str, Any]:
+    async def _stock_critico(self, desde: str, hasta: str) -> dict[str, Any]:
         rows = await self._repo.stock_critico()
-        datos = [
+        stock_critico = [
             {
                 "id": r.id,
                 "nombre": r.nombre,
                 "cantidad": float(r.cantidad),
                 "stock_minimo": float(r.stock_minimo) if r.stock_minimo else 0.0,
                 "unidad_medida": r.unidad_medida,
+                "diferencia": round(float(r.cantidad) - (float(r.stock_minimo) if r.stock_minimo else 0.0), 2),
             }
             for r in rows
         ]
-        return {"error": False, "tipo": "stock_critico", "datos": datos}
+        return {
+            "success": True,
+            "error": False,
+            "tipo": "stock_critico",
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
+            "total_ventas": 0,
+            "total_ordenes": len(stock_critico),
+            "stock_critico": stock_critico,
+        }
 
-    async def _cancelaciones(self, inicio: datetime, fin: datetime) -> dict[str, Any]:
+    async def _cancelaciones(self, inicio: datetime, fin: datetime, desde: str, hasta: str) -> dict[str, Any]:
         rows = await self._repo.cancelaciones(inicio, fin)
-        cortesias = await self._repo.cortesias_por_mesero(inicio, fin)
-        datos = [
+        cortesias = await self._repo.cortesias_detalle(inicio, fin)
+
+        cancelaciones = [
             {
                 "id": r.id,
                 "producto": r.producto,
                 "cantidad": int(r.cantidad),
-                "motivo": r.motivo,
+                "motivo": r.motivo or "Sin motivo",
                 "autorizador": r.autorizador,
-                "fecha": fmt_datetime(r.fecha),
+                "fecha": str(r.fecha.date()) if r.fecha else "",
                 "precio": float(r.precio),
+                "costo": round(float(r.precio) * int(r.cantidad), 2),
             }
             for r in rows
         ]
         cortesias_data = [
-            {"mesero": c.mesero, "cantidad": int(c.cantidad), "total": float(c.total)}
+            {
+                "producto": c.producto,
+                "cantidad": int(c.cantidad),
+                "mesero": c.mesero,
+                "notas": c.notas or "",
+            }
             for c in cortesias
         ]
-        return {"error": False, "tipo": "cancelaciones", "datos": datos, "cortesias": cortesias_data}
+        total_cancelado = sum(c["costo"] for c in cancelaciones)
+        return {
+            "success": True,
+            "error": False,
+            "tipo": "cancelaciones",
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
+            "total_ventas": total_cancelado,
+            "total_ordenes": len(cancelaciones),
+            "cancelaciones": cancelaciones,
+            "cortesias": cortesias_data,
+        }
 
-    async def _arqueo_caja(self, inicio: datetime, fin: datetime) -> dict[str, Any]:
+    async def _arqueo_caja(self, inicio: datetime, fin: datetime, desde: str, hasta: str) -> dict[str, Any]:
         rows = await self._repo.arqueos_caja(inicio, fin)
-        datos = [
+        arqueos_caja = [
             {
                 "id": r.id,
                 "cajero": r.cajero,
-                "fecha": fmt_datetime(r.fecha),
-                "monto_total": float(r.monto_total) if r.monto_total else 0.0,
-                "monto_real": float(r.monto_real) if r.monto_real else 0.0,
+                "fecha": str(r.fecha.date()) if r.fecha else "",
+                "venta_esperada": float(r.monto_total) if r.monto_total else 0.0,
+                "venta_real": float(r.monto_real) if r.monto_real else 0.0,
+                "diferencia": round(float(r.monto_real or 0) - float(r.monto_total or 0), 2),
                 "tipo": r.tipo,
             }
             for r in rows
         ]
-        return {"error": False, "tipo": "arqueo_caja", "datos": datos}
+        return {
+            "success": True,
+            "error": False,
+            "tipo": "arqueo_caja",
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
+            "total_ventas": sum(a["venta_esperada"] for a in arqueos_caja),
+            "total_ordenes": len(arqueos_caja),
+            "arqueos_caja": arqueos_caja,
+        }
 
-    async def _matriz_bc(self, inicio: datetime, fin: datetime) -> dict[str, Any]:
+    async def _matriz_bc(self, inicio: datetime, fin: datetime, desde: str, hasta: str) -> dict[str, Any]:
         rows = await self._repo.ventas_producto_bc(inicio, fin)
         costos = await self._repo.costos_receta()
         if not rows:
-            return {"error": False, "tipo": "matriz_bc", "datos": []}
-        max_ventas = max(int(r.cantidad_vendida) for r in rows)
+            return {
+                "success": True,
+                "error": False,
+                "tipo": "matriz_bc",
+                "fecha_desde": desde,
+                "fecha_hasta": hasta,
+                "total_ventas": 0,
+                "total_ordenes": 0,
+                "matriz_bc": [],
+            }
+
         media_ventas = sum(int(r.cantidad_vendida) for r in rows) / len(rows)
         ingresos = [float(r.precio) * int(r.cantidad_vendida) for r in rows]
-        media_ingreso = sum(ingresos) / len(rows) if rows else 0
-        datos = []
+        media_ingreso = sum(ingresos) / len(rows)
+
+        matriz_bc = []
         for i, r in enumerate(rows):
             ingreso = ingresos[i]
             costo = float(costos.get(r.id, Decimal("0"))) * int(r.cantidad_vendida)
-            margen = ingreso - costo
+            rentabilidad_total = ingreso - costo
             alta_popularidad = int(r.cantidad_vendida) >= media_ventas
             alto_margen = ingreso >= media_ingreso
-            if alta_popularidad and alto_margen:
-                cuadrante = "Estrella"
-            elif alta_popularidad:
-                cuadrante = "Caballo de Trabajo"
-            elif alto_margen:
-                cuadrante = "Acertijo"
-            else:
-                cuadrante = "Perro"
-            datos.append(
-                {
-                    "id": r.id,
-                    "nombre": r.nombre,
-                    "precio": float(r.precio),
-                    "cantidad_vendida": int(r.cantidad_vendida),
-                    "ingreso_total": ingreso,
-                    "cuadrante": cuadrante,
-                }
-            )
-        return {"error": False, "tipo": "matriz_bc", "datos": datos}
 
-    async def _ticket_promedio(self, inicio: datetime, fin: datetime) -> dict[str, Any]:
+            if alta_popularidad and alto_margen:
+                categoria_bc = "Estrella"
+            elif alta_popularidad:
+                categoria_bc = "Caballo"
+            elif alto_margen:
+                categoria_bc = "Puzzle"
+            else:
+                categoria_bc = "Perro"
+
+            matriz_bc.append({
+                "id": r.id,
+                "nombre": r.nombre,
+                "precio": float(r.precio),
+                "cantidad": int(r.cantidad_vendida),
+                "rentabilidad_total": round(rentabilidad_total, 2),
+                "categoria_bc": categoria_bc,
+            })
+
+        return {
+            "success": True,
+            "error": False,
+            "tipo": "matriz_bc",
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
+            "total_ventas": round(sum(ingresos), 2),
+            "total_ordenes": sum(int(r.cantidad_vendida) for r in rows),
+            "matriz_bc": matriz_bc,
+        }
+
+    async def _ticket_promedio(self, inicio: datetime, fin: datetime, desde: str, hasta: str) -> dict[str, Any]:
         total, conteo = await self._repo.ticket_promedio(inicio, fin)
         promedio = float(total) / conteo if conteo else 0.0
         return {
+            "success": True,
             "error": False,
             "tipo": "ticket_promedio",
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
             "total_ventas": float(total),
-            "num_ordenes": conteo,
-            "ticket_promedio": round(promedio, 2),
+            "total_ordenes": conteo,
+            "ticket_promedio_data": {
+                "venta_total": float(total),
+                "total_ordenes": conteo,
+                "ticket_promedio": round(promedio, 2),
+            },
         }
 
-    async def _mapa_calor(self, inicio: datetime, fin: datetime) -> dict[str, Any]:
+    async def _mapa_calor(self, inicio: datetime, fin: datetime, desde: str, hasta: str) -> dict[str, Any]:
         rows = await self._repo.ordenes_mapa_calor(inicio, fin)
-        calor: dict[int, float] = {h: 0.0 for h in range(24)}
+        calor: dict[int, dict[str, Any]] = {
+            h: {"hora": h, "ordenes": 0, "ventas": 0.0} for h in range(24)
+        }
         for r in rows:
             if r.fecha:
-                calor[r.fecha.hour] += float(r.total)
-        datos = [{"hora": h, "total_ventas": round(calor[h], 2)} for h in range(24)]
-        return {"error": False, "tipo": "mapa_calor", "datos": datos}
+                h = r.fecha.hour
+                calor[h]["ordenes"] += 1
+                calor[h]["ventas"] = round(calor[h]["ventas"] + float(r.total), 2)
 
-    async def _consumo_interno(self, inicio: datetime, fin: datetime) -> dict[str, Any]:
+        mapa_calor = list(calor.values())
+        return {
+            "success": True,
+            "error": False,
+            "tipo": "mapa_calor",
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
+            "total_ventas": sum(h["ventas"] for h in mapa_calor),
+            "total_ordenes": len(rows),
+            "mapa_calor": mapa_calor,
+        }
+
+    async def _consumo_interno(self, inicio: datetime, fin: datetime, desde: str, hasta: str) -> dict[str, Any]:
         rows = await self._repo.consumo_interno(inicio, fin)
-        datos = [
+        detalle = [
             {
-                "id": r.id,
-                "fecha": fmt_datetime(r.fecha),
-                "mesa": r.mesa,
-                "comentarios": r.comentarios,
+                "orden_id": r.id,
+                "fecha": str(r.fecha.date()) if r.fecha else "",
+                "asignado_a": r.usuario or "Desconocido",
+                "notas": r.comentarios or "",
                 "total": float(r.total),
-                "usuario": r.usuario,
             }
             for r in rows
         ]
-        return {"error": False, "tipo": "consumo_interno", "datos": datos}
+        total_consumo = round(sum(d["total"] for d in detalle), 2)
+        return {
+            "success": True,
+            "error": False,
+            "tipo": "consumo_interno",
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
+            "total_ventas": total_consumo,
+            "total_ordenes": len(detalle),
+            "consumo_interno": {
+                "detalle": detalle,
+                "total_consumo": total_consumo,
+            },
+        }
 
-    async def _todos(self, inicio: datetime, fin: datetime) -> dict[str, Any]:
+    async def _todos(self, inicio: datetime, fin: datetime, desde: str, hasta: str) -> dict[str, Any]:
         resultados = {}
-        for tipo in ("ventas", "productos", "meseros", "mesas", "mermas", "stock_critico", "cancelaciones", "ticket_promedio", "mapa_calor"):
-            resultados[tipo] = await self.generar(tipo, None, None)
-        return {"error": False, "tipo": "todos", "reportes": resultados}
+        tipos = (
+            "ventas", "productos", "meseros", "mesas", "mermas",
+            "cogs", "stock_critico", "cancelaciones", "arqueo_caja",
+            "matriz_bc", "ticket_promedio", "mapa_calor", "consumo_interno",
+        )
+        for tipo in tipos:
+            resultados[tipo] = await self.generar(tipo, desde, hasta)
+
+        # Flatten all data arrays into the top-level response
+        todos = {
+            "success": True,
+            "error": False,
+            "tipo": "todos",
+            "fecha_desde": desde,
+            "fecha_hasta": hasta,
+            "total_ventas": resultados["ventas"].get("total_ventas", 0),
+            "total_ordenes": resultados["ventas"].get("total_ordenes", 0),
+            "ventas_por_dia": resultados["ventas"].get("ventas_por_dia", []),
+            "por_hora": resultados["ventas"].get("por_hora", []),
+            "por_metodo_pago": resultados["ventas"].get("por_metodo_pago", []),
+            "productos_top": resultados["productos"].get("productos_top", []),
+            "ventas_por_mesero": resultados["meseros"].get("ventas_por_mesero", []),
+            "mesas_utilizacion": resultados["mesas"].get("mesas_utilizacion", []),
+            "mermas_data": resultados["mermas"].get("mermas_data", []),
+            "total_perdido_mermas": resultados["mermas"].get("total_perdido_mermas", 0),
+            "cogs": resultados["cogs"].get("cogs"),
+            "por_producto_cogs": resultados["cogs"].get("por_producto", []),
+            "stock_critico": resultados["stock_critico"].get("stock_critico", []),
+            "cancelaciones": resultados["cancelaciones"].get("cancelaciones", []),
+            "cortesias": resultados["cancelaciones"].get("cortesias", []),
+            "arqueos_caja": resultados["arqueo_caja"].get("arqueos_caja", []),
+            "matriz_bc": resultados["matriz_bc"].get("matriz_bc", []),
+            "ticket_promedio_data": resultados["ticket_promedio"].get("ticket_promedio_data"),
+            "mapa_calor": resultados["mapa_calor"].get("mapa_calor", []),
+            "consumo_interno": resultados["consumo_interno"].get("consumo_interno"),
+            "reportes": resultados,
+        }
+        return todos
 
     async def ticket(self, orden_id: int) -> dict[str, Any]:
         orden = await self._repo.get_orden(orden_id)
