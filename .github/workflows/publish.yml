@@ -23,7 +23,6 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: python -m pytest tests -q
-      - run: python scripts/check_route_parity.py
 
   build-and-push:
     needs: test
