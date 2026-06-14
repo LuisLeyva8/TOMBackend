@@ -1,4 +1,5 @@
 import importlib
+import logging
 import pkgutil
 
 
@@ -9,12 +10,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 
+_log = logging.getLogger(__name__)
+
 
 def _load_routers() -> None:
     import app.api.routers as routers_pkg
 
     for module_info in pkgutil.iter_modules(routers_pkg.__path__):
-        importlib.import_module(f"app.api.routers.{module_info.name}")
+        try:
+            importlib.import_module(f"app.api.routers.{module_info.name}")
+        except Exception as exc:
+            _log.warning("No se pudo cargar el router %s: %s", module_info.name, exc)
 
 
 def create_app() -> FastAPI:

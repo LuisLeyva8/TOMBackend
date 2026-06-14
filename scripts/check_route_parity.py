@@ -9,7 +9,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.main import create_app
+try:
+    from app.main import app
+except Exception as exc:
+    import traceback
+    print("ERROR: no se pudo importar la app FastAPI:")
+    traceback.print_exc()
+    raise SystemExit(2) from exc
 
 EXPECTED: list[tuple[str, str]] = [
     ("POST", "/api/login"), ("GET", "/api/logout"), ("POST", "/api/refresh-token"),
@@ -73,7 +79,6 @@ def normalize(path: str) -> str:
 
 
 def main() -> int:
-    app = create_app()
     actual: set[tuple[str, str]] = set()
     for route in app.routes:
         methods = getattr(route, "methods", None) or set()
