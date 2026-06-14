@@ -6,6 +6,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, intpk, utcnow_naive
 
+_LONGTEXT = Text(length=4294967295)
+
 
 class Negocio(Base):
     __tablename__ = "negocio"
@@ -13,7 +15,7 @@ class Negocio(Base):
     id: Mapped[intpk]
     nombre: Mapped[str] = mapped_column(String(255))
     slug: Mapped[str | None] = mapped_column(String(255), unique=True)
-    logo: Mapped[str | None] = mapped_column(Text)
+    logo: Mapped[str | None] = mapped_column(_LONGTEXT)
     direccion: Mapped[str | None] = mapped_column(String(255))
     telefono: Mapped[str | None] = mapped_column(String(255))
     email: Mapped[str | None] = mapped_column(String(255))

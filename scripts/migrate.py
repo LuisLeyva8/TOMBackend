@@ -31,6 +31,7 @@ def alembic(*args: str) -> tuple[int, str]:
 
 # Columnas que deben ser LONGTEXT en MySQL (base64 images).
 _LONGTEXT_COLUMNS = [
+    ("negocio",         "logo",        "LONGTEXT"),
     ("productos",       "imagen",      "LONGTEXT"),
     ("chef_suggestions","imagen",      "LONGTEXT"),
     ("usuarios",        "foto_perfil", "LONGTEXT"),

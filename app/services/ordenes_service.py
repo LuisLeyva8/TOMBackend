@@ -15,6 +15,7 @@ from app.repositories.ordenes_repository import ESTADOS_ACTIVOS, OrdenesReposito
 
 
 def _orden_dict(row: Any, items_count: int = 0) -> dict[str, Any]:
+    mesero_u = getattr(row, "mesero_usuario", None)
     return {
         "id": int(row.id),
         "mesa": row.mesa,
@@ -23,13 +24,19 @@ def _orden_dict(row: Any, items_count: int = 0) -> dict[str, Any]:
         "fecha": fmt_datetime(row.fecha),
         "comentarios": row.comentarios,
         "mesero_id": row.mesero_id,
-        "mesero_usuario": getattr(row, "mesero_usuario", None),
+        "mesero_usuario": mesero_u,
+        "mesero_nombre": mesero_u,
+        "nombre_mesero": mesero_u,
         "items_count": items_count,
     }
 
 
 def _orden_model_dict(orden: Orden, items: list[Any]) -> dict[str, Any]:
     mesero = orden.mesero
+    nombre_completo = "N/A"
+    if mesero:
+        nombre_completo = f"{mesero.nombre} {mesero.apellido or ''}".strip() if mesero.nombre else mesero.usuario
+
     return {
         "id": orden.id,
         "mesa": orden.mesa,
@@ -48,6 +55,8 @@ def _orden_model_dict(orden: Orden, items: list[Any]) -> dict[str, Any]:
         "fecha_completado": fmt_datetime(orden.fecha_completado),
         "mesero_id": orden.mesero_id,
         "mesero_usuario": mesero.usuario if mesero else None,
+        "mesero_nombre": nombre_completo,
+        "nombre_mesero": nombre_completo,
         "items": items,
     }
 
