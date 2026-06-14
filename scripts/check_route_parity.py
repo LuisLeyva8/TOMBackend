@@ -91,6 +91,15 @@ def main() -> int:
         print(f"FALTAN {len(missing)} rutas:")
         for m, p in missing:
             print(f"  {m:7} {p}")
+        # Debug: show what routes ARE registered
+        print(f"\nDEBUG — {len(actual)} rutas encontradas en app.routes:")
+        for method, path in sorted(actual)[:30]:
+            print(f"  {method:7} {path}")
+        from app.api.routers import ALL_ROUTERS
+        print(f"DEBUG — ALL_ROUTERS tiene {len(ALL_ROUTERS)} router(s)")
+        import pkgutil, app.api.routers as _pkg
+        found = [m.name for m in pkgutil.iter_modules(_pkg.__path__)]
+        print(f"DEBUG — pkgutil encontró: {found}")
         return 1
     print(f"OK — las {len(EXPECTED)} rutas del inventario Laravel existen en FastAPI.")
     return 0
