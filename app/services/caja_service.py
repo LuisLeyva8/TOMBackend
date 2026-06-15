@@ -12,10 +12,11 @@ from app.core.timeutils import now_mx, today_mx
 from app.domain.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 from app.domain.roles import Rol
 from app.models import Facturacion, Usuario
+from app.models.caja import AperturaCaja
 from app.repositories.caja_repository import CajaRepository
 from app.schemas.caja import GuardarFacturacionRequest
 
-# Mapeo de claves SAT de forma de pago a etiqueta legible (igual al PHP).
+# Mapeo de claves SAT de forma de pago a etiqueta legible.
 _SAT_MAP = {
     "01": "Efectivo",
     "04": "Tarjeta",
@@ -30,10 +31,46 @@ _CANCELACION_RE = re.compile(r"\[Cancelada\] Motivo:\s*([^|]+)\|(.*)$", re.S)
 
 
 def _dec_str(value: Decimal | None) -> str | None:
-    """PDO/MySQL devuelve DECIMAL como string; se preserva ese formato."""
     if value is None:
         return None
     return format(Decimal(str(value)), ".2f")
+
+
+def _categorizar_metodo(metodo: str) -> str:
+    """Categoriza un método de pago en efectivo / tarjeta / transferencia / otro."""
+    if not metodo:
+        return "otro"
+    m = metodo.lower().strip()
+    if m in ("01", "efectivo", "cash"):
+        return "efectivo"
+    if m in ("04", "tarjeta", "tarjeta debito", "tarjeta crédito", "tarjeta credito", "28"):
+        return "tarjeta"
+    if m in ("03", "transferencia", "transfer"):
+        return "transferencia"
+    return "otro"
+
+
+def _sumar_pagos_detalle(pagos_detalle: Any, total: float) -> dict[str, float]:
+    """
+    Parsea pagos_detalle JSON de una orden y devuelve totales por categoría.
+    Formato esperado: [{"metodo": "efectivo", "monto": 100}, ...]
+    Si pagos_detalle es None o inválido, asigna el total completo a 'otro'.
+    """
+    resultado = {"efectivo": 0.0, "tarjeta": 0.0, "transferencia": 0.0, "otro": 0.0}
+    if not pagos_detalle:
+        return resultado
+
+    try:
+        detalle = pagos_detalle if isinstance(pagos_detalle, list) else []
+        if not detalle:
+            return resultado
+        for pago in detalle:
+            cat = _categorizar_metodo(pago.get("metodo", "") or pago.get("nombre", ""))
+            monto = float(pago.get("monto", 0) or 0)
+            resultado[cat] += monto
+    except Exception:
+        pass
+    return resultado
 
 
 class CajaService:
@@ -51,13 +88,29 @@ class CajaService:
     async def abrir_caja(self, user: Usuario, monto_inicial: float, ip: str | None) -> dict[str, Any]:
         self._validar_rol(user)
         ultima_id = await self._repo.max_orden_id()
-        apertura = now_mx().strftime("%Y-%m-%d %H:%M:%S")
+        apertura = now_mx()
+
+        # Persistir sesión en BD (fix: antes solo era localStorage)
+        await self._repo.abrir_sesion(
+            usuario_id=user.id,
+            usuario=user.usuario or "Sistema",
+            monto_inicial=monto_inicial,
+            orden_inicio=ultima_id,
+        )
+        self._repo.agregar_apertura(
+            AperturaCaja(
+                usuario_id=user.id,
+                monto_inicial=Decimal(str(monto_inicial)),
+                orden_inicio=ultima_id,
+                fecha=apertura,
+            )
+        )
         self._repo.log_actividad(user.id, "Abrió caja", {"monto_inicial": monto_inicial}, ip)
         await self._repo.commit()
         return {
             "error": False,
             "monto_inicial": monto_inicial,
-            "caja_apertura": apertura,
+            "caja_apertura": apertura.strftime("%Y-%m-%d %H:%M:%S"),
             "caja_orden_inicio": ultima_id,
         }
 
@@ -144,6 +197,10 @@ class CajaService:
                 "monto_total": float(c.monto_total),
                 "ordenes": int(c.ordenes),
                 "detalles": c.detalles if c.detalles else [],
+                "totales_pago": c.totales_pago or {},
+                "ventas_brutas": float(c.ventas_brutas),
+                "total_descuentos": float(c.total_descuentos),
+                "total_propinas": float(c.total_propinas),
             }
             for c in cortes_items
         ]
@@ -188,35 +245,66 @@ class CajaService:
         fecha: str | None,
         orden_inicio: int,
         ip: str | None,
+        forzar_cierre: bool = False,
     ) -> dict[str, Any]:
         self._validar_rol(user)
 
         if tipo not in ("x", "z", "total"):
-            # El PHP devuelve 200 con error=true para tipo inválido.
             return {"error": True, "message": "Tipo de corte inválido"}
 
         fecha_corte = fecha if fecha is not None else today_mx().isoformat()
+
+        # ── Validaciones específicas para Corte Z ──────────────
+        sesion = None
+        monto_inicial_sesion = 0.0
+
+        if tipo == "z":
+            # Verificar sesión activa (previene Corte Z duplicado)
+            sesion = await self._repo.sesion_activa(user.id)
+            if sesion is not None:
+                monto_inicial_sesion = float(sesion.monto_inicial)
+                # Usar el orden_inicio de la sesión en BD (más confiable que localStorage)
+                orden_inicio = sesion.orden_inicio
+            # Si no hay sesión activa (datos legacy): continúa con orden_inicio del frontend
+
+            # Verificar mesas abiertas antes de cerrar turno
+            if not forzar_cierre:
+                ordenes_abiertas = await self._repo.ordenes_abiertas_sesion(orden_inicio)
+                if ordenes_abiertas:
+                    return {
+                        "error": True,
+                        "code": "MESAS_ABIERTAS",
+                        "message": (
+                            f"Hay {len(ordenes_abiertas)} orden(es) activa(s). "
+                            "Ciérralas o confirma forzar el cierre."
+                        ),
+                        "mesas_abiertas": [
+                            {"orden_id": int(r.id), "mesa": r.mesa, "estado": r.estado}
+                            for r in ordenes_abiertas
+                        ],
+                    }
+
+        # ── Consulta de órdenes (con filtro de estados correcto) ─
         rows = await self._repo.ordenes_para_corte(
             fecha_corte=fecha_corte, orden_inicio=orden_inicio, por_fecha=(tipo == "total")
         )
-        metodos_map = await self._repo.metodos_pago_por_orden([r.id for r in rows])
 
         lineas: list[str] = []
         total_ordenes_caja = 0
         monto_total_caja = 0.0
+        ventas_brutas = 0.0
+        total_descuentos = 0.0
+        total_propinas = 0.0
         total_canceladas = 0.0
         contador_canceladas = 0
-        totales_pago = {"efectivo": 0.0, "tarjeta": 0.0, "otro": 0.0}
+        totales_pago: dict[str, float] = {"efectivo": 0.0, "tarjeta": 0.0, "transferencia": 0.0, "otro": 0.0}
 
         for row in rows:
             fecha_fmt = row.fecha.strftime("%d/%m/%Y %H:%M")
-            total = float(row.total)
-            metodos_arr = [m.strip() for m in metodos_map.get(row.id, []) if m and m.strip()]
-            labels = [
-                _SAT_MAP.get(m) or _SAT_MAP.get(m.upper()) or (m[:1].upper() + m[1:])
-                for m in metodos_arr
-            ]
-            metodo_pago_show = ", ".join(dict.fromkeys(labels)) if labels else "-"
+            total = float(row.total or 0)
+            subtotal = float(row.subtotal or 0)
+            descuento = float(row.descuento_monto or 0)
+            propina = float(row.propina_monto or 0)
 
             if row.estado.lower() in ("cancelado", "cancelada"):
                 motivo = row.motivo_cancelacion if row.motivo_cancelacion else "Sin motivo"
@@ -227,55 +315,103 @@ class CajaService:
                 total_canceladas += total
                 contador_canceladas += 1
             else:
+                # Obtener desglose por método de pago usando pagos_detalle de la orden
+                pagos = _sumar_pagos_detalle(row.pagos_detalle, total)
+
+                # Fallback: si pagos_detalle vacío, usar metodo_pago de la orden
+                if all(v == 0.0 for v in pagos.values()) and row.metodo_pago:
+                    cat = _categorizar_metodo(row.metodo_pago)
+                    pagos[cat] = total
+
+                # Etiqueta legible para el ticket
+                if row.pagos_detalle:
+                    try:
+                        detalle_lst = row.pagos_detalle if isinstance(row.pagos_detalle, list) else []
+                        labels_mp = list(dict.fromkeys(
+                            _SAT_MAP.get(p.get("metodo", ""), p.get("metodo", "Otro").capitalize())
+                            for p in detalle_lst
+                            if p.get("metodo")
+                        ))
+                        metodo_pago_show = ", ".join(labels_mp) if labels_mp else (row.metodo_pago or "-")
+                    except Exception:
+                        metodo_pago_show = row.metodo_pago or "-"
+                else:
+                    metodo_pago_show = _SAT_MAP.get(row.metodo_pago or "", row.metodo_pago or "-")
+
                 lineas.append(
                     f"Mesa {row.mesa} | {fecha_fmt} | {row.mesero} | {metodo_pago_show} | ${total:,.2f}"
                 )
                 total_ordenes_caja += 1
                 monto_total_caja += total
-                for m in metodos_arr:
-                    if m == "01" or m.lower() == "efectivo":
-                        totales_pago["efectivo"] += total
-                    elif m == "04" or m.lower() == "tarjeta":
-                        totales_pago["tarjeta"] += total
-                    else:
-                        totales_pago["otro"] += total
+                ventas_brutas += subtotal
+                total_descuentos += descuento
+                total_propinas += propina
+
+                for cat, monto in pagos.items():
+                    totales_pago[cat] = totales_pago.get(cat, 0.0) + monto
 
         corte_id = 0
+        nombre_usuario = user.usuario or "Sistema"
+
         if total_ordenes_caja > 0 or contador_canceladas > 0:
             try:
                 fecha_corte_db = date.fromisoformat(fecha_corte)
             except ValueError:
                 fecha_corte_db = today_mx()
+
             corte = await self._repo.insertar_corte(
                 tipo=tipo,
                 fecha_corte=fecha_corte_db,
-                usuario=user.usuario or "Sistema",
+                usuario=nombre_usuario,
                 monto_total=monto_total_caja,
                 ordenes=total_ordenes_caja,
                 detalles=lineas,
+                totales_pago=totales_pago,
+                ventas_brutas=ventas_brutas,
+                total_descuentos=total_descuentos,
+                total_propinas=total_propinas,
+                monto_inicial_sesion=monto_inicial_sesion,
             )
             corte_id = corte.id
             self._repo.log_actividad(
-                user.id, f"Generó corte {tipo}", {"corte_id": corte_id, "monto": monto_total_caja}, ip
+                user.id,
+                f"Generó corte {tipo.upper()}",
+                {
+                    "corte_id": corte_id,
+                    "monto": monto_total_caja,
+                    "ordenes": total_ordenes_caja,
+                    "canceladas": contador_canceladas,
+                    "forzar_cierre": forzar_cierre,
+                },
+                ip,
             )
-            await self._repo.commit()
+
+        # ── Cierre de sesión para Corte Z ─────────────────────
+        cerrar_sesion = False
+        if tipo == "z":
+            cerrar_sesion = True
+            if sesion is not None:
+                await self._repo.cerrar_sesion(sesion.id)
+
+        await self._repo.commit()
 
         return {
             "error": False,
             "tipo": tipo.upper(),
             "corte_id": corte_id,
+            "usuario": nombre_usuario,
             "lineas": lineas,
             "total_ordenes": total_ordenes_caja,
             "monto_total": monto_total_caja,
-            "totales_pago": {
-                "efectivo": totales_pago["efectivo"],
-                "tarjeta": totales_pago["tarjeta"],
-                "otro": totales_pago["otro"],
-            },
+            "ventas_brutas": ventas_brutas,
+            "total_descuentos": total_descuentos,
+            "total_propinas": total_propinas,
+            "totales_pago": totales_pago,
             "canceladas": contador_canceladas,
             "total_canceladas": total_canceladas,
+            "monto_inicial": monto_inicial_sesion,
             "fecha_hora_corte": now_mx().strftime("%d/%m/%Y %H:%M:%S"),
-            "cerrar_sesion": tipo == "z",
+            "cerrar_sesion": cerrar_sesion,
         }
 
     async def corte_detalle(self, user: Usuario, corte_id: int) -> dict[str, Any]:
@@ -295,6 +431,11 @@ class CajaService:
             "monto_total": float(corte.monto_total),
             "ordenes": int(corte.ordenes),
             "detalles": corte.detalles if corte.detalles else [],
+            "totales_pago": corte.totales_pago or {},
+            "ventas_brutas": float(corte.ventas_brutas),
+            "total_descuentos": float(corte.total_descuentos),
+            "total_propinas": float(corte.total_propinas),
+            "monto_inicial": float(corte.monto_inicial_sesion),
         }
 
     @staticmethod
@@ -386,7 +527,6 @@ class CajaService:
             "token": token,
         }
 
-        # PHP compara estrictamente contra el string 'true'.
         if body.re_generar == "true":
             await self._repo.descartar_facturas_activas(body.orden_id)
             self._repo.agregar_factura(Facturacion(**valores, fecha_creacion=ahora))

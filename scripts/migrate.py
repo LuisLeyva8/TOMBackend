@@ -66,6 +66,12 @@ _MISSING_COLUMNS = [
     ("grupos_modificadores", "promocion_id", "BIGINT NULL"),
     ("orden_items", "fecha_preparado", "DATETIME NULL"),
     ("orden_items", "fecha_entregado", "DATETIME NULL"),
+    # Auditoría 2026-06-14: campos de conciliación financiera en cortes_cajero
+    ("cortes_cajero", "totales_pago", "JSON NULL"),
+    ("cortes_cajero", "ventas_brutas", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
+    ("cortes_cajero", "total_descuentos", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
+    ("cortes_cajero", "total_propinas", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
+    ("cortes_cajero", "monto_inicial_sesion", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
 ]
 
 # Columnas que deben aceptar NULL en tablas existentes (MODIFY si son NOT NULL).

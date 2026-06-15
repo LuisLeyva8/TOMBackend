@@ -11,6 +11,7 @@ class CorteRequest(BaseModel):
     tipo: str = "x"
     fecha: str | None = None
     orden_inicio: int = 0
+    forzar_cierre: bool = False  # True → ejecuta Corte Z aunque haya mesas abiertas
 
 
 class GuardarFacturacionRequest(BaseModel):

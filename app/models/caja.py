@@ -80,6 +80,12 @@ class CorteCajero(Base):
     monto_total: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
     ordenes: Mapped[int] = mapped_column(Integer, default=0)
     detalles: Mapped[Any | None] = mapped_column(JSON)
+    # Campos de conciliación financiera (agregados en auditoría 2026-06-14)
+    totales_pago: Mapped[Any | None] = mapped_column(JSON)          # {"efectivo": 0, "tarjeta": 0, "transferencia": 0, "otro": 0}
+    ventas_brutas: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
+    total_descuentos: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
+    total_propinas: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
+    monto_inicial_sesion: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
     created_at: Mapped[datetime | None] = mapped_column(DateTime, default=utcnow_naive)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=utcnow_naive, onupdate=utcnow_naive)
 

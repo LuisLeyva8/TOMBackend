@@ -75,6 +75,7 @@ async def generar_corte(
         fecha=body.fecha,
         orden_inicio=body.orden_inicio,
         ip=ip,
+        forzar_cierre=body.forzar_cierre,
     )
 
 

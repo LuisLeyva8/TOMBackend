@@ -1,5 +1,6 @@
 import json
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import Select, and_, false, func, select, update
@@ -8,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.timeutils import now_mx
 from app.models import (
+    CajaSesion,
     CorteCajero,
     Facturacion,
     LogActividad,
@@ -16,9 +18,15 @@ from app.models import (
     Producto,
     Usuario,
 )
+from app.models.caja import AperturaCaja
 
 _ESTADOS_PAGADAS = ("completada", "pagada")
 _ESTADOS_CANCELADAS = ("cancelado", "cancelada")
+# Estados válidos para incluir en cortes (excluye órdenes activas/abiertas)
+_ESTADOS_CORTE = ("completada", "pagada", "cancelado", "cancelada")
+# Estados que indican orden activa (no cerrada) – usados para validar Corte Z
+_ESTADOS_ACTIVOS = ("pendiente", "en_proceso", "en_preparacion", "listo", "entregado",
+                    "por_pagar", "precuenta", "pago_capturado", "abierta", "reservada")
 
 
 class CajaRepository:
@@ -43,6 +51,64 @@ class CajaRepository:
                 fecha=now_mx(),
             )
         )
+
+    # ── Sesiones de caja ────────────────────────────────────────
+
+    async def sesion_activa(self, usuario_id: int) -> CajaSesion | None:
+        return await self._session.scalar(
+            select(CajaSesion)
+            .where(CajaSesion.usuario_id == usuario_id, CajaSesion.estado == "abierta")
+            .order_by(CajaSesion.id.desc())
+            .limit(1)
+        )
+
+    async def abrir_sesion(
+        self, usuario_id: int, usuario: str, monto_inicial: float, orden_inicio: int
+    ) -> CajaSesion:
+        # Cierra sesiones previas abiertas del mismo usuario
+        await self._session.execute(
+            update(CajaSesion)
+            .where(CajaSesion.usuario_id == usuario_id, CajaSesion.estado == "abierta")
+            .values(estado="cerrada", cierre=now_mx())
+        )
+        sesion = CajaSesion(
+            usuario_id=usuario_id,
+            usuario=usuario,
+            monto_inicial=Decimal(str(monto_inicial)),
+            apertura=now_mx(),
+            orden_inicio=orden_inicio,
+            estado="abierta",
+        )
+        self._session.add(sesion)
+        await self._session.flush()
+        return sesion
+
+    async def cerrar_sesion(self, sesion_id: int) -> None:
+        await self._session.execute(
+            update(CajaSesion)
+            .where(CajaSesion.id == sesion_id)
+            .values(estado="cerrada", cierre=now_mx())
+        )
+
+    def agregar_apertura(self, apertura: AperturaCaja) -> None:
+        self._session.add(apertura)
+
+    # ── Órdenes activas (validación Corte Z) ────────────────────
+
+    async def ordenes_abiertas_sesion(self, orden_inicio: int) -> list[Row[Any]]:
+        """Órdenes activas (no cerradas) después del cursor de apertura."""
+        stmt = (
+            select(Orden.id, Orden.mesa, Orden.estado)
+            .where(
+                Orden.id > orden_inicio,
+                Orden.estado.in_(_ESTADOS_ACTIVOS),
+            )
+            .order_by(Orden.id)
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return list(rows)
+
+    # ── Consultas principales ───────────────────────────────────
 
     @staticmethod
     def _condiciones_pagadas(
@@ -173,6 +239,11 @@ class CajaRepository:
     async def ordenes_para_corte(
         self, *, fecha_corte: str, orden_inicio: int, por_fecha: bool
     ) -> list[Row[Any]]:
+        """
+        Devuelve solo órdenes finalizadas (pagadas o canceladas).
+        EXCLUYE estados activos para no inflar totales de ventas.
+        Incluye campos financieros: subtotal, descuento_monto, propina_monto, pagos_detalle.
+        """
         stmt = (
             select(
                 Orden.id,
@@ -180,10 +251,16 @@ class CajaRepository:
                 Orden.fecha,
                 Usuario.usuario.label("mesero"),
                 Orden.total,
+                Orden.subtotal,
+                Orden.descuento_monto,
+                Orden.propina_monto,
+                Orden.pagos_detalle,
+                Orden.metodo_pago,
                 Orden.estado,
                 Orden.comentarios.label("motivo_cancelacion"),
             )
             .join(Usuario, Orden.mesero_id == Usuario.id)
+            .where(Orden.estado.in_(_ESTADOS_CORTE))  # CORREGIDO: filtro de estados
         )
         if por_fecha:
             stmt = stmt.where(func.date(Orden.fecha) == fecha_corte)
@@ -216,6 +293,11 @@ class CajaRepository:
         monto_total: float,
         ordenes: int,
         detalles: list[str],
+        totales_pago: dict[str, float] | None = None,
+        ventas_brutas: float = 0.0,
+        total_descuentos: float = 0.0,
+        total_propinas: float = 0.0,
+        monto_inicial_sesion: float = 0.0,
     ) -> CorteCajero:
         corte = CorteCajero(
             tipo=tipo,
@@ -225,6 +307,11 @@ class CajaRepository:
             monto_total=monto_total,
             ordenes=ordenes,
             detalles=detalles,
+            totales_pago=totales_pago or {"efectivo": 0.0, "tarjeta": 0.0, "transferencia": 0.0, "otro": 0.0},
+            ventas_brutas=Decimal(str(ventas_brutas)),
+            total_descuentos=Decimal(str(total_descuentos)),
+            total_propinas=Decimal(str(total_propinas)),
+            monto_inicial_sesion=Decimal(str(monto_inicial_sesion)),
         )
         self._session.add(corte)
         await self._session.flush()
@@ -232,6 +319,8 @@ class CajaRepository:
 
     async def get_corte(self, corte_id: int) -> CorteCajero | None:
         return await self._session.get(CorteCajero, corte_id)
+
+    # ── Facturación ─────────────────────────────────────────────
 
     async def factura_por_token(self, token: str) -> Row[Any] | None:
         return (
