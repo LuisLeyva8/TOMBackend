@@ -11,12 +11,12 @@ async def _crear_orden(client, headers, mesa: str = "1") -> int:
     return resp.json()["orden_id"]  # subtotal: 2x25 + 30 = 80
 
 
-async def test_descuento_porcentaje(client, mesero_headers, cajero_headers):
+async def test_descuento_porcentaje(client, mesero_headers, admin_headers, cajero_headers):
     orden_id = await _crear_orden(client, mesero_headers)
     resp = await client.post(
         f"/api/ordenes/{orden_id}/aplicar-descuento",
         json={"tipo": "porcentaje", "valor": 10, "motivo": "Cliente frecuente"},
-        headers=cajero_headers,
+        headers=admin_headers,
     )
     assert resp.status_code == 200, resp.text
     data = resp.json()
@@ -32,18 +32,18 @@ async def test_descuento_porcentaje(client, mesero_headers, cajero_headers):
     assert orden["subtotal"] == 80.0
 
 
-async def test_descuento_monto_fijo_y_quitar(client, mesero_headers, cajero_headers):
+async def test_descuento_monto_fijo_y_quitar(client, mesero_headers, admin_headers, cajero_headers):
     orden_id = await _crear_orden(client, mesero_headers)
     resp = await client.post(
         f"/api/ordenes/{orden_id}/aplicar-descuento",
         json={"tipo": "monto", "valor": 50},
-        headers=cajero_headers,
+        headers=admin_headers,
     )
     assert resp.status_code == 200
     assert resp.json()["total"] == 30.0
 
     resp = await client.post(
-        f"/api/ordenes/{orden_id}/quitar-descuento", headers=cajero_headers
+        f"/api/ordenes/{orden_id}/quitar-descuento", headers=admin_headers
     )
     assert resp.status_code == 200
     assert resp.json()["total"] == 80.0
@@ -53,11 +53,11 @@ async def test_descuento_monto_fijo_y_quitar(client, mesero_headers, cajero_head
     assert len(descuentos) == 2
     estados = {d["estado"] for d in descuentos}
     assert estados == {"activo", "cancelado"}
-    assert all(d["usuario"] == "cajero1" for d in descuentos)
+    assert all(d["usuario"] == "admin" for d in descuentos)
     assert all(d["fecha"] for d in descuentos)
 
 
-async def test_descuento_validaciones(client, mesero_headers, cajero_headers):
+async def test_descuento_validaciones(client, mesero_headers, admin_headers, cajero_headers):
     orden_id = await _crear_orden(client, mesero_headers)
 
     # Mesero no puede aplicar descuentos
@@ -68,11 +68,19 @@ async def test_descuento_validaciones(client, mesero_headers, cajero_headers):
     )
     assert resp.status_code == 403
 
+    # Cajero tampoco puede aplicar descuentos (solo admin)
+    resp = await client.post(
+        f"/api/ordenes/{orden_id}/aplicar-descuento",
+        json={"tipo": "porcentaje", "valor": 10},
+        headers=cajero_headers,
+    )
+    assert resp.status_code == 403
+
     # Negativo
     resp = await client.post(
         f"/api/ordenes/{orden_id}/aplicar-descuento",
         json={"tipo": "monto", "valor": -5},
-        headers=cajero_headers,
+        headers=admin_headers,
     )
     assert resp.status_code == 400
 
@@ -80,7 +88,7 @@ async def test_descuento_validaciones(client, mesero_headers, cajero_headers):
     resp = await client.post(
         f"/api/ordenes/{orden_id}/aplicar-descuento",
         json={"tipo": "monto", "valor": 1000},
-        headers=cajero_headers,
+        headers=admin_headers,
     )
     assert resp.status_code == 400
 
@@ -88,7 +96,7 @@ async def test_descuento_validaciones(client, mesero_headers, cajero_headers):
     resp = await client.post(
         f"/api/ordenes/{orden_id}/aplicar-descuento",
         json={"tipo": "porcentaje", "valor": 120},
-        headers=cajero_headers,
+        headers=admin_headers,
     )
     assert resp.status_code == 400
 
@@ -96,17 +104,17 @@ async def test_descuento_validaciones(client, mesero_headers, cajero_headers):
     resp = await client.post(
         f"/api/ordenes/{orden_id}/aplicar-descuento",
         json={"tipo": "otro", "valor": 10},
-        headers=cajero_headers,
+        headers=admin_headers,
     )
     assert resp.status_code == 400
 
 
-async def test_cobro_respeta_descuento(client, mesero_headers, cajero_headers):
+async def test_cobro_respeta_descuento(client, mesero_headers, admin_headers, cajero_headers):
     orden_id = await _crear_orden(client, mesero_headers)
     resp = await client.post(
         f"/api/ordenes/{orden_id}/aplicar-descuento",
         json={"tipo": "porcentaje", "valor": 50},
-        headers=cajero_headers,
+        headers=admin_headers,
     )
     assert resp.status_code == 200
 
@@ -128,12 +136,12 @@ async def test_cobro_respeta_descuento(client, mesero_headers, cajero_headers):
     assert detalle.json()["orden"]["estado"] == "completada"
 
 
-async def test_precuenta_muestra_descuento(client, mesero_headers, cajero_headers):
+async def test_precuenta_muestra_descuento(client, mesero_headers, admin_headers, cajero_headers):
     orden_id = await _crear_orden(client, mesero_headers)
     resp = await client.post(
         f"/api/ordenes/{orden_id}/aplicar-descuento",
         json={"tipo": "monto", "valor": 20},
-        headers=cajero_headers,
+        headers=admin_headers,
     )
     assert resp.status_code == 200
 
