@@ -22,7 +22,7 @@ class Settings(BaseSettings):
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
-    image_gen_model: str = "gemini-2.0-flash-preview-image-generation"
+    image_gen_model: str = "gemini-3.1-flash-image"
 
     @property
     def cors_origins(self) -> list[str]:

@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -55,10 +56,40 @@ class DashboardService:
     async def stats(self, filtro: str) -> dict[str, Any]:
         inicio, fin = _rango(filtro)
         fin_excl = fin + timedelta(seconds=1)
-
         hace_3_dias = now_mx().replace(tzinfo=None) - timedelta(days=3)
+        hace_una_hora = now_mx().replace(tzinfo=None) - timedelta(hours=1)
 
-        ordenes_pend = await self._repo.ordenes_pendientes(desde=hace_3_dias)
+        # Grupo 1: queries totalmente independientes entre sí
+        (
+            ordenes_pend,
+            ordenes_rec,
+            mesas,
+            meseros_list,
+            ventas_preservadas_row,
+            categorias_rows,
+            ordenes_completadas,
+            ventas_ultima_hora_row,
+            totales_pago,
+            productos_rows,
+        ) = await asyncio.gather(
+            self._repo.ordenes_pendientes(desde=hace_3_dias),
+            self._repo.ordenes_recientes(),
+            self._repo.mesas(),
+            self._repo.meseros(),
+            self._repo.ventas_preservadas(inicio, fin_excl),
+            self._repo.ventas_por_categoria(inicio, fin_excl),
+            self._repo.ordenes_completadas(inicio, fin_excl),
+            self._repo.ventas_ultima_hora(inicio, fin_excl, hace_una_hora),
+            self._repo.totales_por_metodo_pago(inicio, fin_excl),
+            self._repo.productos_populares(inicio, fin_excl),
+        )
+
+        # Grupo 2: requiere meseros_list (ids) para filtrar sesiones activas
+        conteos_hoy, trabajando_ids = await asyncio.gather(
+            self._repo.conteo_ordenes_por_mesero(inicio, fin_excl),
+            self._repo.sesiones_activas_ids(),
+        )
+
         ordenes_pend_list = [
             {
                 "id": r.id,
@@ -70,7 +101,6 @@ class DashboardService:
             for r in ordenes_pend
         ]
 
-        ordenes_rec = await self._repo.ordenes_recientes()
         ordenes_rec_list = [
             {
                 "id": r.id,
@@ -83,14 +113,10 @@ class DashboardService:
             for r in ordenes_rec
         ]
 
-        mesas = await self._repo.mesas()
         total_mesas = len(mesas)
         mesas_ocupadas = sum(1 for m in mesas if m.estado == "ocupada")
         porcentaje = round((mesas_ocupadas / total_mesas) * 100) if total_mesas else 0
 
-        meseros_list = await self._repo.meseros()
-        conteos_hoy = await self._repo.conteo_ordenes_por_mesero(inicio, fin_excl)
-        trabajando_ids = await self._repo.sesiones_activas_ids()
         meseros_out = [
             {
                 "id": m.id,
@@ -101,9 +127,8 @@ class DashboardService:
             for m in meseros_list
         ]
 
-        ventas_preservadas, num_eliminaciones = await self._repo.ventas_preservadas(inicio, fin_excl)
+        ventas_preservadas, num_eliminaciones = ventas_preservadas_row
 
-        categorias_rows = await self._repo.ventas_por_categoria(inicio, fin_excl)
         categorias_data = [
             {
                 "categoria": r.categoria,
@@ -116,15 +141,10 @@ class DashboardService:
         total_ventas_actuales = sum(c["total_ventas"] for c in categorias_data)
         total_ventas_del_dia = total_ventas_actuales + float(ventas_preservadas)
 
-        ordenes_completadas = await self._repo.ordenes_completadas(inicio, fin_excl)
-        hace_una_hora = now_mx().replace(tzinfo=None) - timedelta(hours=1)
-        ventas_ultima_hora = float(await self._repo.ventas_ultima_hora(inicio, fin_excl, hace_una_hora))
-
-        totales_pago = await self._repo.totales_por_metodo_pago(inicio, fin_excl)
+        ventas_ultima_hora = float(ventas_ultima_hora_row)
         total_efectivo = float(totales_pago.get("efectivo", Decimal("0")))
         total_tarjeta = float(totales_pago.get("tarjeta", Decimal("0")))
 
-        productos_rows = await self._repo.productos_populares(inicio, fin_excl)
         productos_data = [
             {
                 "producto": r.producto,
