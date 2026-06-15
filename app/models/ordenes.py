@@ -56,6 +56,9 @@ class OrdenItem(Base):
     motivo_rechazo: Mapped[str | None] = mapped_column(String(255))
     fecha_preparado: Mapped[datetime | None] = mapped_column(DateTime)
     fecha_entregado: Mapped[datetime | None] = mapped_column(DateTime)
+    descuento_tipo: Mapped[str | None] = mapped_column(String(20))
+    descuento_valor: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    descuento_monto: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"))
 
     orden: Mapped[Orden] = relationship(back_populates="items")
     producto: Mapped[Producto | None] = relationship(lazy="joined")

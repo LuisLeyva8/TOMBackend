@@ -72,6 +72,10 @@ _MISSING_COLUMNS = [
     ("cortes_cajero", "total_descuentos", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
     ("cortes_cajero", "total_propinas", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
     ("cortes_cajero", "monto_inicial_sesion", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
+    # 2026-06-15: descuentos por item (solo admin puede aplicar)
+    ("orden_items", "descuento_tipo", "VARCHAR(20) NULL"),
+    ("orden_items", "descuento_valor", "DECIMAL(10,2) NULL"),
+    ("orden_items", "descuento_monto", "DECIMAL(10,2) NOT NULL DEFAULT 0.00"),
 ]
 
 # Columnas que deben aceptar NULL en tablas existentes (MODIFY si son NOT NULL).

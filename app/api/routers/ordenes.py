@@ -13,6 +13,7 @@ router = register(APIRouter(tags=["ordenes"], dependencies=[Depends(get_current_
 OrdenesServiceDep = Annotated[OrdenesService, Depends(service(OrdenesService))]
 MeseroOAdmin = Depends(require_roles(Rol.ADMIN, Rol.MESERO))
 CajeroOAdmin = Depends(require_roles(Rol.ADMIN, Rol.CAJERO))
+AdminOnly = Depends(require_roles(Rol.ADMIN))
 
 
 # --- Historia de órdenes ---
@@ -107,7 +108,7 @@ async def mover_items(
     return await svc.mover_items(orden_id, mesa_destino_id, items, user, ip)
 
 
-@router.post("/ordenes/{orden_id}/aplicar-descuento", dependencies=[CajeroOAdmin])
+@router.post("/ordenes/{orden_id}/aplicar-descuento", dependencies=[AdminOnly])
 async def aplicar_descuento(
     orden_id: int,
     request: Request,
@@ -122,7 +123,7 @@ async def aplicar_descuento(
     return await svc.aplicar_descuento(orden_id, tipo, valor, motivo, user, ip)
 
 
-@router.post("/ordenes/{orden_id}/quitar-descuento", dependencies=[CajeroOAdmin])
+@router.post("/ordenes/{orden_id}/quitar-descuento", dependencies=[AdminOnly])
 async def quitar_descuento(
     orden_id: int,
     request: Request,
@@ -136,6 +137,33 @@ async def quitar_descuento(
 @router.get("/ordenes/{orden_id}/descuentos")
 async def listar_descuentos(orden_id: int, svc: OrdenesServiceDep) -> dict[str, Any]:
     return await svc.listar_descuentos(orden_id)
+
+
+@router.post("/ordenes/{orden_id}/items/{item_id}/aplicar-descuento", dependencies=[AdminOnly])
+async def aplicar_descuento_item(
+    orden_id: int,
+    item_id: int,
+    request: Request,
+    user: CurrentUser,
+    svc: OrdenesServiceDep,
+) -> dict[str, Any]:
+    body = await request.json()
+    tipo = body.get("tipo", "")
+    valor = float(body.get("valor", 0))
+    ip = request.client.host if request.client else None
+    return await svc.aplicar_descuento_item(orden_id, item_id, tipo, valor, user, ip)
+
+
+@router.post("/ordenes/{orden_id}/items/{item_id}/quitar-descuento", dependencies=[AdminOnly])
+async def quitar_descuento_item(
+    orden_id: int,
+    item_id: int,
+    request: Request,
+    user: CurrentUser,
+    svc: OrdenesServiceDep,
+) -> dict[str, Any]:
+    ip = request.client.host if request.client else None
+    return await svc.quitar_descuento_item(orden_id, item_id, user, ip)
 
 
 @router.post("/ordenes/{orden_id}/cerrar-cuenta")

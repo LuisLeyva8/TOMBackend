@@ -37,6 +37,10 @@ def _orden_model_dict(orden: Orden, items: list[Any]) -> dict[str, Any]:
     if mesero:
         nombre_completo = f"{mesero.nombre} {mesero.apellido or ''}".strip() if mesero.nombre else mesero.usuario
 
+    descuento_items = sum(float(it.get("descuento_monto", 0)) for it in items if isinstance(it, dict))
+    descuento_orden = float(orden.descuento_monto or 0)
+    descuento_total = descuento_items + descuento_orden
+
     return {
         "id": orden.id,
         "mesa": orden.mesa,
@@ -45,7 +49,8 @@ def _orden_model_dict(orden: Orden, items: list[Any]) -> dict[str, Any]:
         "subtotal": float(orden.subtotal or orden.total),
         "descuento_tipo": orden.descuento_tipo,
         "descuento_valor": float(orden.descuento_valor) if orden.descuento_valor is not None else None,
-        "descuento_monto": float(orden.descuento_monto or 0),
+        "descuento_monto": descuento_orden,
+        "descuento": descuento_total,
         "propina_monto": float(orden.propina_monto or 0),
         "propina_porcentaje": orden.propina_porcentaje,
         "pagos_detalle": orden.pagos_detalle,
@@ -265,6 +270,9 @@ class OrdenesService:
                     "nombre": nombre,
                     "precio": precio,
                     "subtotal": subtotal,
+                    "descuento_tipo": r.descuento_tipo,
+                    "descuento_valor": float(r.descuento_valor) if r.descuento_valor else None,
+                    "descuento_monto": float(r.descuento_monto or 0),
                     "item_estado": r.estado,
                     "notas": r.notas,
                     "motivo_rechazo": r.motivo_rechazo,
@@ -471,11 +479,14 @@ class OrdenesService:
 
         items_arr: list[dict[str, Any]] = []
         subtotal = Decimal("0.00")
+        descuento_items = Decimal("0.00")
         for r in items_rows:
             if r.estado == "cancelada":
                 continue
             precio = Decimal(str(r.precio_unitario or r.producto_precio or r.precio_libre or 0))
             subtotal += precio * r.cantidad
+            item_desc = Decimal(str(r.descuento_monto or 0))
+            descuento_items += item_desc
             items_arr.append(
                 {
                     "cantidad": r.cantidad,
@@ -483,13 +494,17 @@ class OrdenesService:
                     "precio": float(precio),
                     "notas": r.notas,
                     "modificadores": mods_map.get(r.id, []),
+                    "descuento_monto": float(item_desc),
+                    "descuento_tipo": r.descuento_tipo,
+                    "descuento_valor": float(r.descuento_valor) if r.descuento_valor else None,
                 }
             )
 
-        descuento = self._calcular_descuento(orden, subtotal)
-        total = subtotal - descuento
+        descuento_orden = self._calcular_descuento(orden, subtotal)
+        descuento_total = descuento_items + descuento_orden
+        total = subtotal - descuento_total
         await self._repo.set_estado_orden(
-            orden_id, "precuenta", {"subtotal": subtotal, "descuento_monto": descuento, "total": total}
+            orden_id, "precuenta", {"subtotal": subtotal, "descuento_monto": descuento_orden, "total": total}
         )
         await self._repo.commit()
         asyncio.create_task(manager.broadcast("mesas", {"type": "mesa_update"}))
@@ -505,7 +520,7 @@ class OrdenesService:
                 "subtotal": float(subtotal),
                 "descuento_tipo": orden.descuento_tipo,
                 "descuento_valor": float(orden.descuento_valor) if orden.descuento_valor is not None else None,
-                "descuento": float(descuento),
+                "descuento": float(descuento_total),
                 "total": float(total),
                 "items": items_arr,
             },
@@ -958,6 +973,143 @@ class OrdenesService:
         self._repo.log_actividad(user.id, f"Retiró descuento de orden {orden_id}", {"orden_id": orden_id}, ip)
         await self._repo.commit()
         return {"error": False, "message": "Descuento retirado.", "total": float(subtotal)}
+
+    async def aplicar_descuento_item(
+        self, orden_id: int, item_id: int, tipo: str, valor: float, user: Usuario, ip: str | None
+    ) -> dict[str, Any]:
+        if tipo not in ("porcentaje", "monto"):
+            raise BusinessRuleError(
+                "Tipo de descuento inválido.",
+                body={"error": True, "message": "Tipo de descuento inválido. Use 'porcentaje' o 'monto'."},
+            )
+        valor_dec = Decimal(str(valor))
+        if valor_dec <= 0:
+            raise BusinessRuleError(
+                "El descuento debe ser mayor a cero.",
+                body={"error": True, "message": "El descuento debe ser mayor a cero."},
+            )
+        if tipo == "porcentaje" and valor_dec > 100:
+            raise BusinessRuleError(
+                "El porcentaje no puede ser mayor a 100%.",
+                body={"error": True, "message": "El porcentaje no puede ser mayor a 100%."},
+            )
+
+        orden = await self._repo.lock_orden(orden_id)
+        if orden is None:
+            raise NotFoundError("Orden no encontrada", body={"error": True, "message": "Orden no encontrada"})
+        if orden.estado in ("completada", "cancelada", "pago_capturado"):
+            raise BusinessRuleError(
+                f"No se puede modificar una orden en estado {orden.estado}",
+                body={"error": True, "message": f"No se puede modificar una orden en estado {orden.estado}"},
+            )
+
+        item = await self._repo.get_orden_item(item_id)
+        if item is None or item.orden_id != orden_id:
+            raise NotFoundError("Item no encontrado", body={"error": True, "message": "Item no encontrado"})
+        if item.estado in ("cancelada", "cancelado"):
+            raise BusinessRuleError(
+                "No se puede aplicar descuento a un item cancelado.",
+                body={"error": True, "message": "No se puede aplicar descuento a un item cancelado."},
+            )
+
+        precio = Decimal(str(item.precio_unitario or item.precio_libre or 0))
+        subtotal_item = precio * item.cantidad
+        if subtotal_item <= 0:
+            raise BusinessRuleError(
+                "El item no tiene precio válido.",
+                body={"error": True, "message": "El item no tiene precio válido."},
+            )
+
+        if tipo == "porcentaje":
+            monto = (subtotal_item * valor_dec / Decimal("100")).quantize(Decimal("0.01"))
+        else:
+            if valor_dec > subtotal_item:
+                raise BusinessRuleError(
+                    "El descuento no puede superar el subtotal del item.",
+                    body={"error": True, "message": f"El descuento no puede superar el subtotal del item (${float(subtotal_item):.2f})."},
+                )
+            monto = valor_dec.quantize(Decimal("0.01"))
+
+        await self._repo.update_item_descuento(item_id, tipo, valor_dec, monto)
+
+        # Recalcular total de la orden
+        items_rows = await self._repo.items_de_orden(orden_id)
+        subtotal_orden = Decimal("0.00")
+        descuento_items = Decimal("0.00")
+        for r in items_rows:
+            if r.estado in ("cancelada", "cancelado"):
+                continue
+            p = Decimal(str(r.precio_unitario or r.producto_precio or r.precio_libre or 0))
+            subtotal_orden += p * r.cantidad
+            # Use updated monto for current item
+            dm = monto if r.id == item_id else Decimal(str(r.descuento_monto or 0))
+            descuento_items += dm
+
+        nuevo_total = subtotal_orden - descuento_items - Decimal(str(orden.descuento_monto or 0))
+        nuevo_total = max(nuevo_total, Decimal("0.00"))
+
+        await self._repo.set_estado_orden(
+            orden_id, orden.estado,
+            {"subtotal": subtotal_orden, "total": nuevo_total},
+        )
+        self._repo.log_actividad(
+            user.id,
+            f"Aplicó descuento a item {item_id} de orden {orden_id}",
+            {"orden_id": orden_id, "item_id": item_id, "tipo": tipo, "valor": float(valor_dec), "monto": float(monto)},
+            ip,
+        )
+        await self._repo.commit()
+        return {
+            "error": False,
+            "message": "Descuento aplicado al producto.",
+            "descuento_monto": float(monto),
+            "total": float(nuevo_total),
+        }
+
+    async def quitar_descuento_item(
+        self, orden_id: int, item_id: int, user: Usuario, ip: str | None
+    ) -> dict[str, Any]:
+        orden = await self._repo.lock_orden(orden_id)
+        if orden is None:
+            raise NotFoundError("Orden no encontrada", body={"error": True, "message": "Orden no encontrada"})
+        if orden.estado in ("completada", "cancelada", "pago_capturado"):
+            raise BusinessRuleError(
+                f"No se puede modificar una orden en estado {orden.estado}",
+                body={"error": True, "message": f"No se puede modificar una orden en estado {orden.estado}"},
+            )
+
+        item = await self._repo.get_orden_item(item_id)
+        if item is None or item.orden_id != orden_id:
+            raise NotFoundError("Item no encontrado", body={"error": True, "message": "Item no encontrado"})
+
+        await self._repo.update_item_descuento(item_id, None, None, Decimal("0.00"))
+
+        items_rows = await self._repo.items_de_orden(orden_id)
+        subtotal_orden = Decimal("0.00")
+        descuento_items = Decimal("0.00")
+        for r in items_rows:
+            if r.estado in ("cancelada", "cancelado"):
+                continue
+            p = Decimal(str(r.precio_unitario or r.producto_precio or r.precio_libre or 0))
+            subtotal_orden += p * r.cantidad
+            dm = Decimal("0.00") if r.id == item_id else Decimal(str(r.descuento_monto or 0))
+            descuento_items += dm
+
+        nuevo_total = subtotal_orden - descuento_items - Decimal(str(orden.descuento_monto or 0))
+        nuevo_total = max(nuevo_total, Decimal("0.00"))
+
+        await self._repo.set_estado_orden(
+            orden_id, orden.estado,
+            {"subtotal": subtotal_orden, "total": nuevo_total},
+        )
+        self._repo.log_actividad(
+            user.id,
+            f"Retiró descuento de item {item_id} de orden {orden_id}",
+            {"orden_id": orden_id, "item_id": item_id},
+            ip,
+        )
+        await self._repo.commit()
+        return {"error": False, "message": "Descuento del producto retirado.", "total": float(nuevo_total)}
 
     async def listar_descuentos(self, orden_id: int) -> dict[str, Any]:
         rows = await self._repo.descuentos_de_orden(orden_id)

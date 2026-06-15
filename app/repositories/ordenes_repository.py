@@ -252,6 +252,9 @@ class OrdenesRepository:
                         OrdenItem.notas,
                         OrdenItem.estado,
                         OrdenItem.motivo_rechazo,
+                        OrdenItem.descuento_tipo,
+                        OrdenItem.descuento_valor,
+                        OrdenItem.descuento_monto,
                         Producto.nombre.label("producto_nombre"),
                         Producto.precio.label("producto_precio"),
                     )
@@ -259,6 +262,19 @@ class OrdenesRepository:
                     .where(OrdenItem.orden_id == orden_id)
                 )
             ).all()
+        )
+
+    async def get_orden_item(self, item_id: int) -> OrdenItem | None:
+        return await self._session.get(OrdenItem, item_id)
+
+    async def update_item_descuento(
+        self, item_id: int, tipo: str | None, valor: Decimal | None, monto: Decimal
+    ) -> None:
+        await self._session.execute(
+            update(OrdenItem)
+            .where(OrdenItem.id == item_id)
+            .values(descuento_tipo=tipo, descuento_valor=valor, descuento_monto=monto)
+            .execution_options(synchronize_session=False)
         )
 
     async def _insertar_item(self, orden_id: int, it: dict[str, Any]) -> OrdenItem:
