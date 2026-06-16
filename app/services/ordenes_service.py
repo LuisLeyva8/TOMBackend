@@ -590,7 +590,12 @@ class OrdenesService:
             monto = float(p.get("monto", 0))
             metodos_resumen[metodo] = metodos_resumen.get(metodo, 0.0) + monto
 
-        metodo_principal = max(metodos_resumen, key=lambda k: metodos_resumen[k]) if metodos_resumen else "Efectivo"
+        if len(metodos_resumen) > 1:
+            metodo_principal = "mixto"
+        elif metodos_resumen:
+            metodo_principal = max(metodos_resumen, key=lambda k: metodos_resumen[k])
+        else:
+            metodo_principal = "Efectivo"
 
         await self._repo.upsert_facturacion(orden_id, metodo_principal.lower())
         await self._repo.insertar_historial(orden, metodos_resumen, metodo_principal)

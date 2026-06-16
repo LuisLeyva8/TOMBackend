@@ -45,9 +45,3 @@ async def reportes_pdf(
     return HTMLResponse(content=html)
 
 
-@router.get("/reporte_directo.php")
-async def ticket(
-    svc: ReportesServiceDep,
-    orden_id: int = Query(...),
-) -> dict[str, Any]:
-    return await svc.ticket(orden_id)

@@ -58,7 +58,7 @@ EXPECTED: list[tuple[str, str]] = [
     ("POST", "/api/caja/facturacion"), ("POST", "/api/caja/toggle-qr"),
     ("POST", "/api/caja/revalidar-admin"),
     ("GET", "/api/negocio"), ("POST", "/api/negocio"), ("GET", "/api/perfil"), ("POST", "/api/perfil"),
-    ("GET", "/api/reportes"), ("GET", "/api/reporte_directo.php"),
+    ("GET", "/api/reportes"), ("GET", "/api/ordenes/{orden_id}/ticket"),
     ("GET", "/api/inventario"), ("GET", "/api/inventario/categorias"), ("GET", "/api/inventario/{id}"),
     ("GET", "/api/inventario/{id}/historial"), ("POST", "/api/inventario"),
     ("PUT", "/api/inventario/{id}"), ("DELETE", "/api/inventario/{id}"),

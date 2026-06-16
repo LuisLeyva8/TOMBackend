@@ -7,10 +7,12 @@ from app.api.routers import register
 from app.dependencies.services import service
 from app.domain.roles import Rol
 from app.services.ordenes_service import OrdenesService
+from app.services.reportes_service import ReportesService
 
 router = register(APIRouter(tags=["ordenes"], dependencies=[Depends(get_current_user)]))
 
 OrdenesServiceDep = Annotated[OrdenesService, Depends(service(OrdenesService))]
+ReportesServiceDep = Annotated[ReportesService, Depends(service(ReportesService))]
 MeseroOAdmin = Depends(require_roles(Rol.ADMIN, Rol.MESERO))
 CajeroOAdmin = Depends(require_roles(Rol.ADMIN, Rol.CAJERO))
 AdminOnly = Depends(require_roles(Rol.ADMIN))
@@ -279,3 +281,13 @@ async def mis_ordenes(
 @router.post("/mesero/limpiar-historial")
 async def limpiar_historial(user: CurrentUser, svc: OrdenesServiceDep) -> dict[str, Any]:
     return await svc.limpiar_historial(user.id)
+
+
+# --- Ticket de orden (cajero + admin) ---
+
+@router.get("/ordenes/{orden_id}/ticket", dependencies=[CajeroOAdmin])
+async def ticket_orden(
+    svc: ReportesServiceDep,
+    orden_id: int,
+) -> dict[str, Any]:
+    return await svc.ticket(orden_id)
