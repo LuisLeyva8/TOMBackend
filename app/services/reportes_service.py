@@ -527,34 +527,75 @@ class ReportesService:
             raise NotFoundError("Orden no encontrada", body={"error": True, "message": "Orden no encontrada"})
         items = await self._repo.items_ticket(orden_id)
         mods_map = await self._repo.modificadores_de_items([r.item_id for r in items])
-        mesero = await self._repo.usuario_de_orden(orden.mesero_id)
+        mesero_nombre = await self._repo.nombre_de_usuario(orden.mesero_id)
+        negocio = await self._repo.first_negocio()
+        facturacion = await self._repo.factura_activa_de_orden(orden_id)
         await self._repo.marcar_ticket_generado(orden_id)
         await self._repo.commit()
+
         items_data = [
             {
                 "cantidad": r.cantidad,
                 "producto_nombre": r.producto_nombre,
                 "producto_precio": float(r.producto_precio) if r.producto_precio else 0.0,
                 "notas": r.notas,
+                "promo_id": r.promo_id,
+                "descuento_tipo": r.descuento_tipo,
+                "descuento_valor": float(r.descuento_valor) if r.descuento_valor is not None else None,
+                "descuento_monto": float(r.descuento_monto or 0),
                 "modificadores": mods_map.get(r.item_id, []),
             }
             for r in items
         ]
+
         descuento = float(orden.descuento_monto or 0)
-        subtotal = float(orden.subtotal or 0) or (float(orden.total) + descuento - float(orden.propina_monto or 0))
+        propina = float(orden.propina_monto or 0)
+        total = float(orden.total)
+        subtotal_con_iva = float(orden.subtotal or 0) or (total + descuento - propina)
+
+        total_descuentos_item = sum(it["descuento_monto"] for it in items_data)
+        total_ahorro = descuento + total_descuentos_item
+        total_promociones = sum(
+            float(it["producto_precio"]) * it["cantidad"]
+            for it in items_data if it["promo_id"]
+        )
+
+        negocio_data = {
+            "nombre": negocio.nombre if negocio else "",
+            "razon_social": (negocio.razon_social or "") if negocio else "",
+            "rfc": (negocio.rfc or "") if negocio else "",
+            "direccion": (negocio.direccion or "") if negocio else "",
+            "telefono": (negocio.telefono or "") if negocio else "",
+            "logo": (negocio.logo or "") if negocio else "",
+        } if negocio else {}
+
+        facturacion_data: dict[str, Any] | None = None
+        if facturacion and facturacion.qr_enabled:
+            facturacion_data = {
+                "token": facturacion.token,
+                "qr_enabled": facturacion.qr_enabled,
+            }
+
         return {
             "error": False,
             "orden": {
                 "id": orden.id,
                 "mesa": orden.mesa,
-                "mesero": mesero,
+                "personas": orden.personas or 1,
+                "mesero": mesero_nombre,
                 "fecha": fmt_datetime(orden.fecha),
-                "subtotal": subtotal,
+                "fecha_completado": fmt_datetime(orden.fecha_completado) if orden.fecha_completado else fmt_datetime(orden.fecha),
+                "subtotal": subtotal_con_iva,
                 "descuento_tipo": orden.descuento_tipo,
                 "descuento_valor": float(orden.descuento_valor) if orden.descuento_valor is not None else None,
                 "descuento": descuento,
-                "propina": float(orden.propina_monto or 0),
-                "total": float(orden.total),
+                "total_ahorro": total_ahorro,
+                "total_promociones": total_promociones,
+                "propina": propina,
+                "total": total,
+                "pagos_detalle": orden.pagos_detalle or [],
                 "items": items_data,
+                "negocio": negocio_data,
+                "facturacion": facturacion_data,
             },
         }

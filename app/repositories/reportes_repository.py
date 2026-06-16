@@ -8,9 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
     CancelacionItem,
     CorteCaja,
+    Facturacion,
     Inventario,
     Merma,
     MovimientoInventario,
+    Negocio,
     Orden,
     OrdenItem,
     Producto,
@@ -278,6 +280,10 @@ class ReportesRepository:
                 OrdenItem.id.label("item_id"),
                 OrdenItem.cantidad,
                 OrdenItem.notas,
+                OrdenItem.promo_id,
+                OrdenItem.descuento_tipo,
+                OrdenItem.descuento_valor,
+                OrdenItem.descuento_monto,
                 func.coalesce(Producto.nombre, OrdenItem.nombre_libre).label("producto_nombre"),
                 func.coalesce(OrdenItem.precio_unitario, Producto.precio).label(
                     "producto_precio"
@@ -298,6 +304,29 @@ class ReportesRepository:
         if mesero_id is None:
             return None
         return await self._session.scalar(select(Usuario.usuario).where(Usuario.id == mesero_id))
+
+    async def nombre_de_usuario(self, mesero_id: int | None) -> str | None:
+        if mesero_id is None:
+            return None
+        row = await self._session.execute(
+            select(Usuario.nombre, Usuario.apellido).where(Usuario.id == mesero_id)
+        )
+        r = row.first()
+        if r is None:
+            return None
+        nombre = r.nombre or ""
+        apellido = r.apellido or ""
+        return f"{nombre} {apellido}".strip() or None
+
+    async def first_negocio(self) -> Negocio | None:
+        return await self._session.scalar(select(Negocio).limit(1))
+
+    async def factura_activa_de_orden(self, orden_id: int) -> Facturacion | None:
+        return await self._session.scalar(
+            select(Facturacion)
+            .where(Facturacion.orden_id == orden_id, Facturacion.estado == "activo")
+            .limit(1)
+        )
 
     async def commit(self) -> None:
         await self._session.commit()

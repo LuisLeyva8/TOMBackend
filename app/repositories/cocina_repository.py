@@ -57,14 +57,16 @@ class CocinaRepository:
                 select(
                     OrdenItem.id.label("item_id"),
                     OrdenItem.orden_id,
-                    Producto.id.label("producto_id"),
+                    func.coalesce(Producto.id, OrdenItem.promo_id).label("producto_id"),
                     OrdenItem.cantidad,
                     OrdenItem.estado.label("item_estado"),
                     OrdenItem.notas,
-                    Producto.nombre,
-                    Producto.precio,
+                    func.coalesce(Producto.nombre, OrdenItem.nombre_libre).label("nombre"),
+                    func.coalesce(
+                        OrdenItem.precio_unitario, Producto.precio, OrdenItem.precio_libre
+                    ).label("precio"),
                 )
-                .join(Producto, OrdenItem.producto_id == Producto.id)
+                .join(Producto, OrdenItem.producto_id == Producto.id, isouter=True)
                 .where(
                     OrdenItem.orden_id.in_(orden_ids),
                     OrdenItem.estado.notin_(["cancelado", "entregado"]),

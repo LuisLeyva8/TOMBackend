@@ -26,6 +26,8 @@ def _negocio_dict(negocio: Negocio) -> dict[str, Any]:
     return {
         "id": negocio.id,
         "nombre": negocio.nombre,
+        "razon_social": negocio.razon_social,
+        "rfc": negocio.rfc,
         "slug": negocio.slug,
         "logo": negocio.logo,
         "direccion": negocio.direccion,

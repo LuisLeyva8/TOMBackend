@@ -4,6 +4,8 @@ from pydantic import BaseModel, ConfigDict
 
 NEGOCIO_FILLABLE = (
     "nombre",
+    "razon_social",
+    "rfc",
     "slug",
     "logo",
     "direccion",
@@ -19,6 +21,8 @@ class NegocioUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     nombre: str | None = None
+    razon_social: str | None = None
+    rfc: str | None = None
     slug: str | None = None
     logo: str | None = None
     direccion: str | None = None

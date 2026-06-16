@@ -14,6 +14,8 @@ class Negocio(Base):
 
     id: Mapped[intpk]
     nombre: Mapped[str] = mapped_column(String(255))
+    razon_social: Mapped[str | None] = mapped_column(String(255))
+    rfc: Mapped[str | None] = mapped_column(String(13))
     slug: Mapped[str | None] = mapped_column(String(255), unique=True)
     logo: Mapped[str | None] = mapped_column(_LONGTEXT)
     direccion: Mapped[str | None] = mapped_column(String(255))

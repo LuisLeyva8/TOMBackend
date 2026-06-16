@@ -44,7 +44,9 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(...)) -> None:
     try:
         while True:
             try:
-                await asyncio.wait_for(ws.receive_text(), timeout=30.0)
+                text = await asyncio.wait_for(ws.receive_text(), timeout=25.0)
+                if text == "ping":
+                    await ws.send_text('{"type":"pong"}')
             except asyncio.TimeoutError:
                 try:
                     await ws.send_text('{"type":"ping"}')
