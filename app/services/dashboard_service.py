@@ -32,21 +32,7 @@ def _rango(filtro: str) -> tuple[datetime, datetime]:
     return inicio, fin
 
 
-_DUMMY_CATEGORIAS = [
-    {"categoria": "Tacos", "cantidad_productos": 50, "total_ventas": 5000},
-    {"categoria": "Bebidas", "cantidad_productos": 35, "total_ventas": 3000},
-    {"categoria": "Postres", "cantidad_productos": 20, "total_ventas": 2000},
-    {"categoria": "Quesadillas", "cantidad_productos": 15, "total_ventas": 1500},
-    {"categoria": "Entradas", "cantidad_productos": 10, "total_ventas": 1000},
-]
 
-_DUMMY_PRODUCTOS = [
-    {"producto": "Taco al Pastor", "veces_ordenado": 120, "cantidad_total": 180},
-    {"producto": "Quesadilla de Bistec", "veces_ordenado": 85, "cantidad_total": 95},
-    {"producto": "Agua de Horchata", "veces_ordenado": 75, "cantidad_total": 85},
-    {"producto": "Taco de Suadero", "veces_ordenado": 65, "cantidad_total": 80},
-    {"producto": "Burrito Especial", "veces_ordenado": 50, "cantidad_total": 62},
-]
 
 
 class DashboardService:
@@ -136,7 +122,7 @@ class DashboardService:
                 "total_ventas": float(r.total_ventas),
             }
             for r in categorias_rows
-        ] or _DUMMY_CATEGORIAS
+        ]
 
         total_ventas_actuales = sum(c["total_ventas"] for c in categorias_data)
         total_ventas_del_dia = total_ventas_actuales + float(ventas_preservadas)
@@ -152,7 +138,7 @@ class DashboardService:
                 "cantidad_total": int(r.cantidad_total),
             }
             for r in productos_rows
-        ] or _DUMMY_PRODUCTOS
+        ]
 
         ahora = now_mx()
         return {
